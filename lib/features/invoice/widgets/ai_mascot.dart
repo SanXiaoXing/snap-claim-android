@@ -2,11 +2,11 @@
 // 视觉：主色 blob + 两颗竖椭圆眼；轮廓在水滴、叶片间缓慢形变，眼睛周期性眨眼。
 // phase：generating→searching 摆动；success→celebrate 转圈 + 轻跳。
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';
+import 'floating_control_surface.dart';
 
 enum MascotPhase { idle, searching, celebrate }
 
@@ -355,8 +355,8 @@ class _AiBallButtonState extends State<AiBallButton> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final reduceMotion =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
     const size = floatingButtonDiameter;
 
     return Semantics(
@@ -379,39 +379,11 @@ class _AiBallButtonState extends State<AiBallButton> {
               ? Duration.zero
               : const Duration(milliseconds: 120),
           curve: Curves.easeOutCubic,
-          child: ClipOval(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-              child: Container(
-                width: size,
-                height: size,
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? const Color(0xFF2A2722).withValues(alpha: 0.78)
-                      : const Color(0xFFF8FAFC).withValues(alpha: 0.92),
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.10)
-                        : const Color(0xFFCBD5E1).withValues(alpha: 0.6),
-                    width: 1.0,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color:
-                          Colors.black.withValues(alpha: isDark ? 0.55 : 0.22),
-                      blurRadius: 28,
-                      offset: const Offset(0, 12),
-                    ),
-                  ],
-                ),
-                child: Center(
-                  child: AIMascot(
-                    awake: _awake,
-                    lookLeft: _lookLeft,
-                    size: 38,
-                  ),
-                ),
+          child: SizedBox.square(
+            dimension: size,
+            child: FloatingControlSurface(
+              child: Center(
+                child: AIMascot(awake: _awake, lookLeft: _lookLeft, size: 38),
               ),
             ),
           ),

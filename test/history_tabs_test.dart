@@ -1,6 +1,6 @@
-// 历史页点按切换 tab 与卡片滑动操作回归测试。
+// 历史页分段切换与卡片滑动操作回归测试。
 //
-// 覆盖：默认 tab / 点按切换 / 横滑不切换 / 未报销左滑归档 /
+// 覆盖：默认 tab / 点按和拖动切换 / 列表横滑不切换 / 未报销左滑归档 /
 // 已报销右滑撤销归档 / 已报销左滑删除（二次确认）/ 两个 tab 的空态文案。
 //
 // 说明：
@@ -16,7 +16,6 @@ import 'package:snap_claim_android/app/theme.dart';
 import 'package:snap_claim_android/features/invoice/models/claim.dart';
 import 'package:snap_claim_android/features/invoice/models/record.dart';
 import 'package:snap_claim_android/features/invoice/pages/history_page.dart';
-import 'package:snap_claim_android/features/invoice/widgets/sliding_pill.dart';
 import 'package:snap_claim_android/features/invoice/widgets/sliding_segmented_tabs.dart';
 
 Record _record(String id) => Record(
@@ -124,10 +123,7 @@ class _TabHost extends StatefulWidget {
   final List<int>? changes;
   final bool reduceMotion;
 
-  const _TabHost({
-    this.changes,
-    this.reduceMotion = false,
-  });
+  const _TabHost({this.changes, this.reduceMotion = false});
 
   @override
   State<_TabHost> createState() => _TabHostState();
@@ -143,8 +139,8 @@ class _TabHostState extends State<_TabHost> {
         padding: const EdgeInsets.all(20),
         child: SlidingSegmentedTabs(
           index: _index,
-          labels: const ['未报销', '已报销'],
-          counts: const [2, 3],
+          unreimbursedCount: 2,
+          reimbursedCount: 3,
           onChanged: (i) {
             widget.changes?.add(i);
             setState(() => _index = i);
@@ -161,6 +157,14 @@ class _TabHostState extends State<_TabHost> {
     return MaterialApp(theme: buildLightTheme(), home: body);
   }
 }
+
+Finder _inSegments(Finder matching) =>
+    find.descendant(of: find.byType(SlidingSegmentedTabs), matching: matching);
+
+Finder get _indicator =>
+    _inSegments(find.byKey(const ValueKey('tab-indicator')));
+
+Finder _segment(int i) => _inSegments(find.byKey(ValueKey(i)));
 
 void main() {
   testWidgets('默认停在「未报销」：只显示未归档项', (tester) async {
@@ -182,12 +186,18 @@ void main() {
     expect(find.text('报销单u1'), findsNothing);
   });
 
-  testWidgets('在 tab 标签上横向拖拽不会切换 tab', (tester) async {
+  testWidgets('分段栏小幅慢拖时回弹到原页', (tester) async {
     await _pump(tester, [_claim('u1'), _claim('a1', archived: true)]);
+    final rest = tester.getCenter(_indicator);
 
-    await tester.drag(find.text('未报销'), const Offset(300, 0));
+    await tester.timedDragFrom(
+      tester.getCenter(_segment(0)),
+      const Offset(30, 0),
+      const Duration(milliseconds: 500),
+    );
     await tester.pumpAndSettle();
 
+    expect(tester.getCenter(_indicator), rest);
     expect(find.text('报销单a1'), findsNothing);
     expect(find.text('报销单u1'), findsOneWidget);
   });
@@ -260,31 +270,89 @@ void main() {
 
   // ==================== 以下为 QA 增补的对抗性 / 边界用例 ====================
 
-  testWidgets('tab 栏左右拖动均不切换，胶囊不跟手', (tester) async {
-    final changes = <int>[];
-    await tester.pumpWidget(_TabHost(changes: changes));
-    await tester.pumpAndSettle();
+  testWidgets('分段高亮跟随双向拖动，松手才切换列表，外框尺寸保持一致', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 860));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await _pump(tester, [_claim('u1'), _claim('a1', archived: true)]);
 
-    final rest = tester.getRect(find.byType(SlidingPill)).left;
-    await tester.drag(find.byType(SlidingSegmentedTabs), const Offset(400, 0));
-    await tester.pumpAndSettle();
-    expect(changes, isEmpty);
-    expect(tester.getRect(find.byType(SlidingPill)).left, closeTo(rest, 0.5));
-
-    await tester.tap(find.text('已报销'));
-    await tester.pumpAndSettle();
-    expect(changes, [1]);
-    final selected = tester.getRect(find.byType(SlidingPill)).left;
-    await tester.drag(find.byType(SlidingSegmentedTabs), const Offset(-400, 0));
-    await tester.pumpAndSettle();
-    expect(changes, [1]);
-    expect(
-      tester.getRect(find.byType(SlidingPill)).left,
-      closeTo(selected, 0.5),
+    final track = find.byType(SlidingSegmentedTabs);
+    final archivedLabel = find.descendant(
+      of: _segment(1),
+      matching: find.text('已报销'),
     );
+    final frame = tester.getRect(track);
+    final border =
+        (tester
+                        .widget<Container>(
+                          find
+                              .descendant(
+                                of: track,
+                                matching: find.byType(Container),
+                              )
+                              .first,
+                        )
+                        .decoration
+                    as BoxDecoration)
+                .border
+            as Border;
+    expect(frame.size, const Size(360, 38));
+    expect(border.top.width, 1);
+
+    final left = tester.getCenter(_segment(0));
+    final right = tester.getCenter(_segment(1));
+    final distance = right.dx - left.dx;
+    final restSize = tester.getSize(_indicator);
+    final gesture = await tester.startGesture(left);
+    await gesture.moveBy(const Offset(24, 0));
+    await tester.pump();
+    expect(tester.getCenter(_indicator).dx, closeTo(left.dx + 24, 0.1));
+
+    await gesture.moveTo(
+      left + Offset(distance * 0.75, 0),
+      timeStamp: const Duration(milliseconds: 320),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    final style = tester.widget<Text>(archivedLabel).style!;
+    expect(style.color, isNot(AppColorScheme.light.fgMuted));
+    expect(tester.getSize(_indicator).width, greaterThan(restSize.width));
+    expect(tester.getRect(track), frame);
+    expect(find.text('报销单u1'), findsOneWidget);
+    expect(find.text('报销单a1'), findsNothing);
+
+    await gesture.up(timeStamp: const Duration(milliseconds: 450));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(_indicator).dx, closeTo(right.dx, 0.1));
+    expect(tester.getSize(_indicator), restSize);
+    expect(tester.getRect(track), frame);
+    expect(find.text('报销单a1'), findsOneWidget);
+    expect(find.text('报销单u1'), findsNothing);
+    expect(
+      tester.widget<Text>(archivedLabel).style!.color,
+      AppColorScheme.light.accent,
+    );
+
+    final reverse = await tester.startGesture(right);
+    await reverse.moveTo(left);
+    await tester.pump();
+    expect(tester.getCenter(_indicator).dx, closeTo(left.dx, 0.1));
+    await reverse.cancel();
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(_indicator).dx, closeTo(right.dx, 0.1));
+    expect(find.text('报销单a1'), findsOneWidget);
+
+    await tester.timedDragFrom(
+      right,
+      Offset(-distance, 0),
+      const Duration(milliseconds: 500),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(_indicator).dx, closeTo(left.dx, 0.1));
+    expect(tester.getRect(track), frame);
+    expect(find.text('报销单u1'), findsOneWidget);
   });
 
-  testWidgets('减少动态下点按切换正常，拖动无效', (tester) async {
+  testWidgets('减少动态时可以点按和拖动，分段高亮直接跳格', (tester) async {
     final changes = <int>[];
     await tester.pumpWidget(_TabHost(changes: changes, reduceMotion: true));
     await tester.pumpAndSettle();
@@ -292,12 +360,17 @@ void main() {
     await tester.tap(find.text('已报销'));
     await tester.pumpAndSettle();
     expect(changes, [1]);
+    final right = tester.getCenter(_segment(1));
+    final left = tester.getCenter(_segment(0));
+    final restSize = tester.getSize(_indicator);
 
-    await tester.drag(find.byType(SlidingSegmentedTabs), const Offset(-320, 0));
-    await tester.pumpAndSettle();
+    final gesture = await tester.startGesture(right);
+    await gesture.moveTo(left);
+    await tester.pump();
+    expect(tester.getCenter(_indicator).dx, closeTo(left.dx, 0.1));
+    expect(tester.getSize(_indicator), restSize);
     expect(changes, [1]);
-
-    await tester.tap(find.text('未报销'));
+    await gesture.up();
     await tester.pumpAndSettle();
     expect(changes, [1, 0]);
   });
@@ -334,7 +407,7 @@ void main() {
   testWidgets('列表非卡片区域左右横滑不会翻页', (tester) async {
     await _pump(tester, [_claim('u1'), _claim('a1', archived: true)]);
 
-    final pillBefore = tester.getRect(find.byType(SlidingPill)).left;
+    final pillBefore = tester.getRect(_indicator).left;
     await tester.timedDrag(
       find.byType(PageView),
       const Offset(-320, 0),
@@ -342,26 +415,20 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(
-      tester.getRect(find.byType(SlidingPill)).left,
-      closeTo(pillBefore, 0.5),
-    );
+    expect(tester.getRect(_indicator).left, closeTo(pillBefore, 0.5));
     expect(find.text('报销单u1'), findsOneWidget);
     expect(find.text('报销单a1'), findsNothing);
 
     await tester.tap(find.text('已报销'));
     await tester.pumpAndSettle();
-    final archivedPill = tester.getRect(find.byType(SlidingPill)).left;
+    final archivedPill = tester.getRect(_indicator).left;
     await tester.timedDrag(
       find.byType(PageView),
       const Offset(320, 0),
       const Duration(milliseconds: 200),
     );
     await tester.pumpAndSettle();
-    expect(
-      tester.getRect(find.byType(SlidingPill)).left,
-      closeTo(archivedPill, 0.5),
-    );
+    expect(tester.getRect(_indicator).left, closeTo(archivedPill, 0.5));
     expect(find.text('报销单a1'), findsOneWidget);
     expect(find.text('报销单u1'), findsNothing);
   });
@@ -370,7 +437,7 @@ void main() {
     final archived = <String>[];
     await _pump(tester, [_claim('u1'), _claim('u2')], archivedLog: archived);
 
-    final pillBefore = tester.getRect(find.byType(SlidingPill)).left;
+    final pillBefore = tester.getRect(_indicator).left;
 
     await tester.drag(find.text('报销单u1'), const Offset(-600, 0));
     await tester.pumpAndSettle();
@@ -378,7 +445,7 @@ void main() {
     expect(archived, ['u1'], reason: '卡片左滑应触发归档回调');
     expect(find.text('报销单u2'), findsOneWidget, reason: '仍停留在未报销 tab');
     expect(find.text('报销单u1'), findsNothing);
-    final pillAfter = tester.getRect(find.byType(SlidingPill)).left;
+    final pillAfter = tester.getRect(_indicator).left;
     expect(pillAfter, closeTo(pillBefore, 0.5), reason: 'tab 不应因卡片横滑而切换');
   });
 

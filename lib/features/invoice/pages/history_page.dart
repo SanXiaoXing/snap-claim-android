@@ -1,9 +1,9 @@
-// 历史记录页：把原「归档页」并入本页，点按 tab 切换「未报销 / 已报销」。
+// 历史记录页：把原「归档页」并入本页，点按或拖动 tab 切换「未报销 / 已报销」。
 //
 // 结构：
 //   AppTopBar('历史记录')    —— 无返回、无右上角操作（归档入口已并入 tab）
-//   SlidingSegmentedTabs     —— 「未报销 / 已报销」+ 数量，仅支持点按
-//   PageView                 —— 两个按月分组的列表，仅由 tab 点按控制
+//   SlidingSegmentedTabs     —— 「未报销 / 已报销」+ 数量，支持点按和跟手拖动
+//   PageView                 —— 两个按月分组的列表，由分段栏控制
 import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';
@@ -83,8 +83,8 @@ class _HistoryPageState extends State<HistoryPage> {
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
           child: SlidingSegmentedTabs(
             index: _index,
-            labels: const ['未报销', '已报销'],
-            counts: [unarchived.length, archived.length],
+            unreimbursedCount: unarchived.length,
+            reimbursedCount: archived.length,
             onChanged: _selectTab,
           ),
         ),
