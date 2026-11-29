@@ -15,8 +15,13 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../app/theme.dart';
+import '../../../core/utils/format.dart';
 import '../models/claim.dart';
+import '../models/reimbursement_policy.dart';
 import '../widgets/share_card.dart';
+
+// 分享图片中的 assets/icon/download-qr.png 也指向这个下载页面。
+const _websiteUrl = 'https://snapclaim.sanxiaoxing.cn';
 
 class ClaimSharePage extends StatefulWidget {
   final Claim claim;
@@ -64,6 +69,10 @@ class _ClaimSharePageState extends State<ClaimSharePage> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
+      // 等二维码绘制完成，避免刚打开预览就分享时漏掉它。
+      await precacheImage(ShareCard.downloadQr, context);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
       final bytes = await _capturePng();
       if (bytes == null) {
         _toast('分享失败：未找到预览卡片');
@@ -87,15 +96,52 @@ class _ClaimSharePageState extends State<ClaimSharePage> {
     }
   }
 
-  /// 纯文本分享：金额一行 + 名称一行，作为图片分享的兜底。
+  /// 按分享卡片的顺序导出报销单与全部明细。
   Future<void> _shareAsText() async {
     if (_busy) return;
-    final summary = StringBuffer()
-      ..writeln('【${widget.claim.name}】')
-      ..writeln('报销总额：${_amountText()}')
-      ..writeln('明细数：${widget.claim.records.length}')
-      ..writeln('—— 由 SnapClaim 生成');
-    await Share.share(summary.toString(), subject: 'SnapClaim 报销单');
+    final claim = widget.claim;
+    final records = claim.records;
+    final summaryRows = claim.summaryRows;
+    final text = StringBuffer()
+      ..writeln('【${claim.name}】')
+      ..writeln('报销状态：${claim.archived ? '已报销' : '待报销'}')
+      ..writeln(
+        '报销日期：${fmtDateDashed(claim.startDate)} 至 ${fmtDateDashed(claim.endDate)}',
+      )
+      ..writeln('明细数：${records.length} 条')
+      ..writeln()
+      ..writeln('报销总额（小写）：${fmtMoney(claim.total)}')
+      ..writeln('报销总额（大写）：${toChineseCurrency(claim.total)}');
+
+    if (summaryRows.isNotEmpty) {
+      text
+        ..writeln()
+        ..writeln('分项明细');
+      for (final row in summaryRows) {
+        text.writeln('${row.label}：${fmtMoney(row.amount)}');
+      }
+    }
+
+    if (records.isNotEmpty) {
+      text
+        ..writeln()
+        ..writeln('明细记录');
+      for (var i = 0; i < records.length; i++) {
+        final record = records[i];
+        final category = ClaimExpense.forRecord(record).label;
+        text.writeln(
+          '${i + 1}. [$category] ${record.title} · ${fmtMoney(record.amount)}'
+          '${record.subtitle.isEmpty ? '' : ' · ${record.subtitle}'}',
+        );
+      }
+    }
+
+    text
+      ..writeln()
+      ..writeln('保存日期：${fmtDateDashed(claim.savedAt)}')
+      ..writeln('—— 由 SnapClaim 生成')
+      ..write('SnapClaim 官网：$_websiteUrl');
+    await Share.share(text.toString(), subject: 'SnapClaim 报销单');
   }
 
   String _amountText() {
@@ -104,6 +150,7 @@ class _ClaimSharePageState extends State<ClaimSharePage> {
   }
 
   void _toast(String msg) {
+    if (!mounted) return;
     showAppSnack(context, msg, ms: 1500);
   }
 

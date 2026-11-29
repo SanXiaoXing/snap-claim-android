@@ -11,9 +11,11 @@ import 'summary_pill.dart';
 
 /// 报销单分享卡。
 ///
-/// 固定渲染宽度 360，按内容自然撑高。
-/// 明细展示前 8 条，超出折叠为「…等 N 条」摘要，避免分享图过长。
+/// 卡片按内容自然撑高，展示全部明细。
 class ShareCard extends StatelessWidget {
+  static const downloadQr = AssetImage('assets/icon/download-qr.png');
+  static const _brandIconSize = 36.0;
+
   final Claim claim;
 
   const ShareCard({
@@ -86,8 +88,8 @@ class ShareCard extends StatelessWidget {
         children: [
           // Logo：品牌图标（透明底，靠白底圆角容器衬托）。
           Container(
-            width: 36,
-            height: 36,
+            width: _brandIconSize,
+            height: _brandIconSize,
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
               color: Colors.white.withValues(alpha: 0.95),
@@ -95,8 +97,8 @@ class ShareCard extends StatelessWidget {
             ),
             child: Image.asset(
               'assets/icon/logo.webp',
-              width: 36,
-              height: 36,
+              width: _brandIconSize,
+              height: _brandIconSize,
               fit: BoxFit.cover,
             ),
           ),
@@ -256,10 +258,9 @@ class ShareCard extends StatelessWidget {
     );
   }
 
-  // 明细列表：展示前 8 条，超出折叠。
+  // 明细列表按报销单中的顺序完整展示。
   Widget _recordsSection(AppColorScheme c) {
-    final shown = claim.records.take(8).toList();
-    final hidden = claim.records.length - shown.length;
+    final records = claim.records;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Container(
@@ -281,25 +282,17 @@ class ShareCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 10),
-            for (final r in shown) ...[
-              RecordRow(record: r, compact: true),
-              if (r != shown.last || hidden > 0) const SizedBox(height: 8),
+            for (var i = 0; i < records.length; i++) ...[
+              if (i > 0) const SizedBox(height: 8),
+              RecordRow(record: records[i], compact: true),
             ],
-            if (hidden > 0)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  '…等 $hidden 条',
-                  style: TextStyle(fontSize: 11, color: c.fgSoft),
-                ),
-              ),
           ],
         ),
       ),
     );
   }
 
-  // 底部署名 + 生成时间。
+  // 底部署名、保存日期和下载二维码。
   Widget _footer(AppColorScheme c) {
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
@@ -308,25 +301,35 @@ class ShareCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          // 底部品牌小标：品牌图标缩略图。
-          ClipRRect(
-            borderRadius: BorderRadius.circular(5),
-            child: Image.asset(
-              'assets/icon/logo.webp',
-              width: 18,
-              height: 18,
-              fit: BoxFit.cover,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '扫码下载 SnapClaim',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: c.fg,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '由 SnapClaim 生成 · ${fmtSaved(claim.savedAt)}',
+                  style: TextStyle(fontSize: 11, color: c.fgMuted),
+                ),
+              ],
             ),
           ),
-          const SizedBox(width: 6),
-          Text(
-            '由 SnapClaim 生成',
-            style: TextStyle(fontSize: 11, color: c.fgMuted),
-          ),
-          const Spacer(),
-          Text(
-            fmtSaved(claim.savedAt),
-            style: TextStyle(fontSize: 11, color: c.fgSoft),
+          const SizedBox(width: 12),
+          // 页脚的白底和边距为二维码留出扫描所需的空白区。
+          const Image(
+            image: downloadQr,
+            width: _brandIconSize,
+            height: _brandIconSize,
+            filterQuality: FilterQuality.none,
+            semanticLabel: 'SnapClaim 下载二维码',
           ),
         ],
       ),

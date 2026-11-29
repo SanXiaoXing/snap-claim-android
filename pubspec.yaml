@@ -47,4 +47,5 @@ flutter:
 
   assets:
     - assets/icon/logo.webp
+    - assets/icon/download-qr.png
 
