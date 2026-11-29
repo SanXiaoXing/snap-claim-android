@@ -116,8 +116,7 @@ class _AiSituationSheetState extends State<_AiSituationSheet> {
       if (left > 0) {
         setState(() {
           _status = _AiSheetStatus.error;
-          _error = '刚才触发了并发限流，请约 $left 秒后再试。\n'
-              '限流按账户并发计算，同一 Key 在其它设备/工具里也会占并发。';
+          _error = '请求限流，请约 $left 秒后重试。';
         });
         return;
       }
@@ -341,11 +340,6 @@ class _AiSituationSheetState extends State<_AiSituationSheet> {
                 color: c.fg,
               ),
             ),
-            const SizedBox(height: 6),
-            Text(
-              '在「我的 → AI 设置」填入 API Key 后，即可在此生成正式情况说明。',
-              style: TextStyle(fontSize: 13, color: c.fgMuted, height: 1.55),
-            ),
             const SizedBox(height: 16),
             _primaryButton(label: '去设置', onPressed: _openSettings),
           ],
@@ -378,7 +372,7 @@ class _AiSituationSheetState extends State<_AiSituationSheet> {
               onChanged: (_) => setState(() {}),
               style: TextStyle(fontSize: 14, color: c.fg, height: 1.5),
               decoration: InputDecoration(
-                hintText: '写出差原因，以及这次行程费用出了什么问题',
+                hintText: '填写出差原因和费用异常情况',
                 hintStyle: TextStyle(fontSize: 13, color: c.fgSoft),
                 filled: true,
                 fillColor: c.bgSecondary,
@@ -414,7 +408,7 @@ class _AiSituationSheetState extends State<_AiSituationSheet> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        hasOutput ? '正在撰写情况说明…' : '正在连接模型，请稍候…',
+                        '正在生成…',
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
@@ -437,13 +431,6 @@ class _AiSituationSheetState extends State<_AiSituationSheet> {
                   maxHeight: resultMax,
                   selectable: !generating,
                 ),
-              if (!generating && !isError) ...[
-                const SizedBox(height: 6),
-                Text(
-                  '可在结果框内上下滑动查看完整内容。',
-                  style: TextStyle(fontSize: 11, color: c.fgSoft),
-                ),
-              ],
               const SizedBox(height: 10),
             ],
             if (canCopy)
@@ -507,35 +494,23 @@ class _AiSituationSheetState extends State<_AiSituationSheet> {
                     ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'AI 情况说明',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: c.fg,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            _settings?.isConfigured == true
-                                ? '模型 ${_settings!.model}'
-                                : '配置后可生成正式公文',
-                            style:
-                                TextStyle(fontSize: 12, color: c.fgMuted),
-                          ),
-                        ],
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: _openSettings,
                       child: Text(
-                        '设置',
-                        style: TextStyle(fontSize: 13, color: c.accent),
+                        'AI 情况说明',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: c.fg,
+                        ),
                       ),
                     ),
+                    if (_status != _AiSheetStatus.unconfigured)
+                      TextButton(
+                        onPressed: _openSettings,
+                        child: Text(
+                          '设置',
+                          style: TextStyle(fontSize: 13, color: c.accent),
+                        ),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 14),

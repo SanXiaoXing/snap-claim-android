@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/utils/format.dart';
 import 'record.dart';
+import 'reimbursement_policy.dart';
 
 /// 汇总行的图标与品牌色（label 与 [Claim.summaryRows] 的行名一一对应），
 /// 供统计页 / 分享卡片等按行名取样式时复用，避免各文件重复写样式。
@@ -17,6 +18,7 @@ final summaryRowStyles = <String, ({IconData icon, Color color})>{
     color: RecordCategory.highway.base,
   ),
   '地铁费': (icon: RecordCategory.subway.icon, color: RecordCategory.subway.base),
+  '其他': (icon: RecordCategory.other.icon, color: RecordCategory.other.base),
   '差补': (icon: Icons.payments_outlined, color: Color(0xFF6366F1)),
   '超标金额': (icon: Icons.warning_amber_outlined, color: Color(0xFFEF4444)),
   '预借金额': (
@@ -24,6 +26,7 @@ final summaryRowStyles = <String, ({IconData icon, Color color})>{
     color: Color(0xFF06B6D4),
   ),
   '退补金额': (icon: Icons.currency_exchange, color: Color(0xFFF97316)),
+  '其他金额': (icon: Icons.calculate_outlined, color: RecordCategory.other.base),
 };
 
 /// 按年月（fmtYm 文本）分组报销单，组内保持原顺序。
@@ -45,8 +48,9 @@ class Claim {
   final List<Record> records;
   final DateTime savedAt;
   final double allowance; // 差补
+  final ReimbursementPolicy policy;
 
-  /// 超标金额：超出报销标准的部分，人工手动填写，不计入退补金额。
+  /// 超出报销标准的金额由用户填写，并从退补金额中扣除。
   final double excessAmount;
 
   /// 是否已归档（归档 = 已报销）。
@@ -63,15 +67,28 @@ class Claim {
     required this.records,
     required this.savedAt,
     this.allowance = 0,
+    this.policy = ReimbursementPolicy.standard,
     this.excessAmount = 0,
     this.archived = false,
     this.submittedToFinance = false,
   });
 
-  double get recordsTotal => records.fold(0.0, (s, r) => s + r.amount);
+  factory Claim.draft({
+    required DateTime date,
+    required ReimbursementPolicy policy,
+    List<Record> records = const [],
+  }) => Claim(
+    id: '${date.microsecondsSinceEpoch}',
+    name: '',
+    startDate: date,
+    endDate: date,
+    records: records,
+    savedAt: date,
+    policy: policy,
+    allowance: policy.allowanceFor(date, date),
+  );
 
-  /// 出差天数与差补金额由下方 getter 计算，
-  /// 报销单只持有编辑页算好并存入的 [allowance] 字段。
+  double get recordsTotal => records.fold(0.0, (s, r) => s + r.amount);
 
   /// 总金额 = 明细总额 + 差补 + 超标金额。
   double get total => recordsTotal + allowance + excessAmount;
@@ -84,55 +101,46 @@ class Claim {
     return m;
   }
 
-  Map<RecordCategory, double> get categoryTotals {
-    final m = <RecordCategory, double>{};
-    for (final r in records) {
-      m[r.category] = (m[r.category] ?? 0) + r.amount;
+  /// 各类费用的金额及笔数，用于报销汇总和统计。
+  Map<ClaimExpense, ({double amount, int count})> get expenseTotals {
+    final totals = <ClaimExpense, ({double amount, int count})>{};
+    for (final record in records) {
+      final expense = ClaimExpense.forRecord(record);
+      final current = totals[expense];
+      totals[expense] = (
+        amount: (current?.amount ?? 0) + record.amount,
+        count: (current?.count ?? 0) + 1,
+      );
     }
-    return m;
+    return totals;
   }
 
-  /// 标记为「往返交通」的用车记录总额。
-  double get roundTripTotal =>
-      records.where((r) => r.isRoundTripCar).fold(0.0, (s, r) => s + r.amount);
+  double _groupTotal(
+    Map<ClaimExpense, ({double amount, int count})> totals,
+    SettlementGroup group,
+  ) => totals.entries
+      .where((entry) => policy.groupFor(entry.key) == group)
+      .fold(0.0, (sum, entry) => sum + entry.value.amount);
 
-  /// 退补金额 = 火车总额 + 高速费 + 地铁费 + 差补 - 超标金额
-  /// （超标部分不予以报销）。
-  double get balanceAmount =>
-      (categoryTotals[RecordCategory.train] ?? 0) +
-      (categoryTotals[RecordCategory.highway] ?? 0) +
-      (categoryTotals[RecordCategory.subway] ?? 0) +
-      allowance -
-      excessAmount;
+  double _balanceAmount(
+    Map<ClaimExpense, ({double amount, int count})> totals,
+  ) => _groupTotal(totals, SettlementGroup.balance) + allowance - excessAmount;
 
-  /// 报销汇总明细（火车 / 飞机 / 酒店 / 市内交通 / 往返交通 / 高速费 / 地铁费 /
-  /// 差补 / 超标金额 / 预借金额 / 退补金额）；金额为 0 的行不展示（没有对应内容就不显示标签）。
+  double get balanceAmount => _balanceAmount(expenseTotals);
+
+  /// 汇总各类费用、差补、超标以及各归属的金额。金额为 0 的行不展示。
   /// 每行直接携带图标与品牌色（取自 [summaryRowStyles]），渲染层不再按行名查样式。
   List<({String label, double amount, IconData icon, Color color})>
   get summaryRows {
-    final totals = categoryTotals;
-    final roundTrip = roundTripTotal;
+    final totals = expenseTotals;
     final rows = <({String label, double amount})>[
-      (label: '火车', amount: totals[RecordCategory.train] ?? 0),
-      (label: '飞机', amount: totals[RecordCategory.flight] ?? 0),
-      (label: '酒店', amount: totals[RecordCategory.hotel] ?? 0),
-      // 市内交通 = 用车总额 - 往返交通。
-      (label: '市内交通', amount: (totals[RecordCategory.car] ?? 0) - roundTrip),
-      (label: '往返交通', amount: roundTrip),
-      (label: '高速费', amount: totals[RecordCategory.highway] ?? 0),
-      (label: '地铁费', amount: totals[RecordCategory.subway] ?? 0),
+      for (final expense in ClaimExpense.values)
+        (label: expense.label, amount: totals[expense]?.amount ?? 0),
       (label: '差补', amount: allowance),
       (label: '超标金额', amount: excessAmount),
-      // 预借金额 = 飞机 + 酒店 + 用车。
-      (
-        label: '预借金额',
-        amount:
-            (totals[RecordCategory.flight] ?? 0) +
-            (totals[RecordCategory.hotel] ?? 0) +
-            (totals[RecordCategory.car] ?? 0),
-      ),
-      // 退补金额 = 火车 + 高速费 + 地铁费 + 差补。
-      (label: '退补金额', amount: balanceAmount),
+      (label: '预借金额', amount: _groupTotal(totals, SettlementGroup.advance)),
+      (label: '退补金额', amount: _balanceAmount(totals)),
+      (label: '其他金额', amount: _groupTotal(totals, SettlementGroup.other)),
     ];
     // 没有对应内容（金额为 0）的行不显示标签。
     return [
@@ -166,6 +174,7 @@ class Claim {
       records: records ?? this.records,
       savedAt: savedAt ?? this.savedAt,
       allowance: allowance ?? this.allowance,
+      policy: policy,
       excessAmount: excessAmount ?? this.excessAmount,
       archived: archived ?? this.archived,
       submittedToFinance: submittedToFinance ?? this.submittedToFinance,

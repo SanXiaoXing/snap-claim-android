@@ -68,7 +68,7 @@ String mapAiHttpError(int statusCode, String body) {
     final why = code == '1113'
         ? '账户欠费'
         : code == '1302'
-            ? '账户并发/频率已达上限（不一定是本 App 连点）'
+            ? '账户请求频率或并发数已达上限'
             : code == '1305'
                 ? '平台访问量过大'
                 : '并发过高、额度用尽或欠费';

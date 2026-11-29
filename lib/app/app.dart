@@ -14,6 +14,7 @@ import '../core/utils/ocr.dart';
 import '../core/utils/shared_image.dart';
 import '../features/invoice/models/claim.dart';
 import '../features/invoice/models/record.dart';
+import '../features/invoice/models/reimbursement_policy.dart';
 import '../features/invoice/pages/editor_page.dart';
 import '../features/invoice/pages/main_shell.dart';
 import '../features/invoice/widgets/ocr_preview_dialog.dart';
@@ -41,6 +42,7 @@ class _SnapClaimAppState extends State<SnapClaimApp>
 
   ThemeMode _themeMode = ThemeMode.system;
   List<Claim> _claims = [];
+  ReimbursementPolicy _policy = ReimbursementPolicy.standard;
   bool _loading = true;
 
   /// 最近一次已处理的入口 action 键，用于吞掉冷启动重复投递。
@@ -75,6 +77,7 @@ class _SnapClaimAppState extends State<SnapClaimApp>
       debugPrint('加载报销单失败（列表将为空）: $e');
       claims = [];
     }
+    final policy = await _loadPolicy();
     var themeMode = ThemeMode.system;
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -85,12 +88,34 @@ class _SnapClaimAppState extends State<SnapClaimApp>
     if (!mounted) return;
     setState(() {
       _claims = claims;
+      _policy = policy;
       _themeMode = themeMode;
       _loading = false;
     });
     await AppShortcuts.refresh(claims);
     await HomeWidgets.refreshAll(claims);
     await ClaimReminders.sync();
+  }
+
+  Future<ReimbursementPolicy> _loadPolicy() async {
+    try {
+      return await AppDatabase.instance.loadReimbursementPolicy();
+    } catch (e) {
+      debugPrint('读取报销规则失败（使用默认规则）: $e');
+      return ReimbursementPolicy.standard;
+    }
+  }
+
+  Future<void> _savePolicy(ReimbursementPolicy policy) async {
+    await AppDatabase.instance.saveReimbursementPolicy(policy);
+    if (mounted) setState(() => _policy = policy);
+  }
+
+  Future<void> _reloadAfterRestore() async {
+    final policy = await _loadPolicy();
+    if (!mounted) return;
+    setState(() => _policy = policy);
+    await _reloadClaims();
   }
 
   void _setThemeMode(ThemeMode mode) {
@@ -269,17 +294,7 @@ class _SnapClaimAppState extends State<SnapClaimApp>
           setState(() => _initialTab = kTabIndexMine);
         }
       case EntryActionKind.newClaim:
-        final now = DateTime.now();
-        await _pushEditor(
-          Claim(
-            id: '${now.microsecondsSinceEpoch}',
-            name: '',
-            startDate: now,
-            endDate: now,
-            records: const [],
-            savedAt: now,
-          ),
-        );
+        await _pushEditor(Claim.draft(date: DateTime.now(), policy: _policy));
       case EntryActionKind.editClaim:
         var claim = _claims.where((c) => c.id == action.claimId).firstOrNull;
         if (claim == null) {
@@ -317,6 +332,8 @@ class _SnapClaimAppState extends State<SnapClaimApp>
   }
 
   Future<void> _handleSharedImages(List<String> paths) async {
+    await _initFuture;
+    if (!mounted) return;
     final context = _navKey.currentContext;
     if (context == null) return;
     for (final path in paths) {
@@ -336,14 +353,10 @@ class _SnapClaimAppState extends State<SnapClaimApp>
         builder: (_) => OcrPreviewDialog(initial: result.records),
       );
       if (!context.mounted || added == null || added.isEmpty) continue;
-      final now = DateTime.now();
-      final claim = Claim(
-        id: '${now.microsecondsSinceEpoch}',
-        name: '',
-        startDate: now,
-        endDate: now,
+      final claim = Claim.draft(
+        date: DateTime.now(),
+        policy: _policy,
         records: added,
-        savedAt: now,
       );
       _navKey.currentState?.push(
         MaterialPageRoute(
@@ -384,7 +397,9 @@ class _SnapClaimAppState extends State<SnapClaimApp>
               onArchiveClaim: _archiveClaim,
               onRestoreClaim: _restoreClaim,
               onDeleteClaim: _deleteClaim,
-              onDataRestored: _reloadClaims,
+              onDataRestored: _reloadAfterRestore,
+              policy: _policy,
+              onSavePolicy: _savePolicy,
               themeMode: _themeMode,
               onChangeThemeMode: _setThemeMode,
               initialTab: _initialTab,

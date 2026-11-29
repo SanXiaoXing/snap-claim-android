@@ -69,6 +69,16 @@ void main() {
 
     await tester.tap(trigger);
     await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OutlinedButton, '其他'));
+    await tester.pumpAndSettle();
+    await tester.enterText(amount, '25');
+    await tester.pump();
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(find.text('其他金额'), findsOneWidget);
+
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, '超标金额'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, '超标金额'), '20');
@@ -77,8 +87,16 @@ void main() {
 
     await tester.tap(find.widgetWithText(TextButton, '保存'));
     await tester.pumpAndSettle();
-    expect(saved!.records.single.category, RecordCategory.subway);
-    expect(saved!.records.single.amount, 6.5);
+    final records = saved!.records;
+    expect(records.map((record) => record.category), [
+      RecordCategory.subway,
+      RecordCategory.other,
+    ]);
+    expect(records.map((record) => record.amount), [6.5, 25]);
+    expect(
+      saved!.summaryRows.firstWhere((row) => row.label == '其他金额').amount,
+      25,
+    );
     expect(saved!.excessAmount, 20);
   });
 

@@ -3,9 +3,9 @@
 // 渲染策略：
 // - [ShareCard] 用 [RepaintBoundary] 包裹，拿到 GlobalKey 后可在需要时
 //   调 boundary.toImage() 将卡片光栅化为 PNG；
-// - 屏幕上的预览是正常大小的卡片，分享时按 3x 像素密度（pixelRatio）
-//   抓图，保证图片清晰。
+// - 预览可滚动，分享时抓取卡片全高。默认按 3x 抓图，长图按比例缩小。
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -37,15 +37,23 @@ class _ClaimSharePageState extends State<ClaimSharePage> {
   /// 抓图分辨率倍数。3x 在手机分享场景下足够清晰，文件体积也合适。
   static const double _pixelRatio = 3.0;
 
+  /// 限制长图的像素高度，控制光栅化时的内存占用。
+  static const double _maxImageHeight = 8192;
+
   /// 将 [ShareCard] 光栅化为 PNG 字节数组。
   ///
   /// - `pixelRatio` 控制清晰度（高 = 文件大但锐利）；
   /// - 边界不可见时返回 null（用户尚未进入页面就分享等异常路径）。
   Future<Uint8List?> _capturePng() async {
-    final boundary = _boundaryKey.currentContext?.findRenderObject()
-        as RenderRepaintBoundary?;
+    final boundary =
+        _boundaryKey.currentContext?.findRenderObject()
+            as RenderRepaintBoundary?;
     if (boundary == null) return null;
-    final image = await boundary.toImage(pixelRatio: _pixelRatio);
+    final pixelRatio = math.min(
+      _pixelRatio,
+      _maxImageHeight / boundary.size.height,
+    );
+    final image = await boundary.toImage(pixelRatio: pixelRatio);
     final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
     return byteData?.buffer.asUint8List();

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../app/theme.dart';
 import '../../settings/pages/mine_page.dart';
 import '../models/claim.dart';
+import '../models/reimbursement_policy.dart';
 import '../widgets/ai_sheet.dart';
 import '../widgets/floating_tab_bar.dart';
 import 'history_page.dart';
@@ -10,6 +11,8 @@ import 'home_page.dart';
 
 class MainShell extends StatefulWidget {
   final List<Claim> claims;
+  final ReimbursementPolicy policy;
+  final Future<void> Function(ReimbursementPolicy) onSavePolicy;
   final ValueChanged<Claim> onSaveClaim;
   final ValueChanged<Claim> onArchiveClaim;
   final ValueChanged<Claim> onRestoreClaim;
@@ -26,6 +29,8 @@ class MainShell extends StatefulWidget {
   const MainShell({
     super.key,
     required this.claims,
+    required this.policy,
+    required this.onSavePolicy,
     required this.onSaveClaim,
     required this.onArchiveClaim,
     required this.onRestoreClaim,
@@ -70,6 +75,7 @@ class MainShellState extends State<MainShell> {
             0,
             HomePage(
               claims: widget.claims,
+              policy: widget.policy,
               onSaveClaim: widget.onSaveClaim,
               onSeeAll: () => setState(() => _index = 1),
             ),
@@ -88,6 +94,8 @@ class MainShellState extends State<MainShell> {
             2,
             MinePage(
               claims: widget.claims,
+              policy: widget.policy,
+              onSavePolicy: widget.onSavePolicy,
               themeMode: widget.themeMode,
               onChangeThemeMode: widget.onChangeThemeMode,
               onDataRestored: widget.onDataRestored,

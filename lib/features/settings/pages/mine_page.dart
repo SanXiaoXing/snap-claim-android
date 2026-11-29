@@ -12,6 +12,7 @@ import '../../../core/utils/format.dart';
 import '../../../core/utils/ocr.dart';
 import '../../../core/utils/qr_parser.dart';
 import '../../invoice/models/claim.dart';
+import '../../invoice/models/reimbursement_policy.dart';
 import '../../invoice/pages/qr_scanner_page.dart';
 import '../../invoice/widgets/app_top_bar.dart';
 import '../widgets/mine_cache_trailing.dart';
@@ -19,13 +20,17 @@ import '../widgets/mine_owed_card.dart';
 import '../widgets/mine_result_line.dart';
 import '../widgets/mine_row.dart';
 import '../widgets/mine_stat_cell.dart';
+import '../widgets/settings_option_picker.dart';
 import '../widgets/wheel_time_picker.dart';
 import 'about_page.dart';
 import 'ai_settings_page.dart';
+import 'reimbursement_settings_page.dart';
 import 'stats_page.dart';
 
 class MinePage extends StatefulWidget {
   final List<Claim> claims;
+  final ReimbursementPolicy policy;
+  final Future<void> Function(ReimbursementPolicy) onSavePolicy;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onChangeThemeMode;
 
@@ -35,6 +40,8 @@ class MinePage extends StatefulWidget {
   const MinePage({
     super.key,
     required this.claims,
+    required this.policy,
+    required this.onSavePolicy,
     required this.themeMode,
     required this.onChangeThemeMode,
     required this.onDataRestored,
@@ -116,7 +123,7 @@ class _MinePageState extends State<MinePage> {
               cl.startDate.year == now.year && cl.startDate.month == now.month,
         )
         .toList();
-    // 本月报销 = 本月报销单的退补金额之和（退补金额 = 火车 + 高速费 + 地铁费 + 差补）。
+    // 本月报销 = 本月报销单的退补金额之和。
     final monthBalance = monthClaims.fold(0.0, (s, cl) => s + cl.balanceAmount);
     final monthRecords = monthClaims.fold(0, (s, cl) => s + cl.records.length);
     // 累计报销 = 全部报销单的退补金额之和。
@@ -126,7 +133,7 @@ class _MinePageState extends State<MinePage> {
     );
     final allRecords = widget.claims.fold(0, (s, cl) => s + cl.records.length);
 
-    // 公司欠款 = 未报销（未归档）报销单的退补金额之和（退补金额 = 火车 + 高速费 + 地铁费 + 差补）。
+    // 公司欠款 = 未报销（未归档）报销单的退补金额之和。
     final owedTotal = widget.claims
         .where((cl) => !cl.archived)
         .fold(0.0, (s, cl) => s + cl.balanceAmount);
@@ -224,16 +231,13 @@ class _MinePageState extends State<MinePage> {
                         ),
                       ),
                       MineDivider(),
-                      MineRow(
+                      SettingsOptionPicker<ThemeMode>(
                         icon: Icons.brightness_6_outlined,
                         title: '外观模式',
-                        subtitle: _themeModeLabel(widget.themeMode),
-                        trailing: Icon(
-                          Icons.chevron_right,
-                          size: 18,
-                          color: c.fgSoft,
-                        ),
-                        onTap: _pickThemeMode,
+                        options: ThemeMode.values,
+                        value: widget.themeMode,
+                        labelFor: _themeModeLabel,
+                        onChanged: widget.onChangeThemeMode,
                       ),
                     ],
                   ),
@@ -245,6 +249,18 @@ class _MinePageState extends State<MinePage> {
                   child: Column(
                     children: [
                       MineRow(icon: Icons.tune, title: '偏好设置'),
+                      MineDivider(),
+                      MineRow(
+                        icon: Icons.rule,
+                        title: '报销规则',
+                        subtitle: '出差补贴、退补与预借',
+                        trailing: Icon(
+                          Icons.chevron_right,
+                          size: 18,
+                          color: c.fgSoft,
+                        ),
+                        onTap: _openReimbursementSettings,
+                      ),
                       MineDivider(),
                       MineRow(
                         icon: Icons.notifications_active_outlined,
@@ -446,30 +462,16 @@ class _MinePageState extends State<MinePage> {
     showAppSnack(context, msg);
   }
 
-  /// 外观模式三态选择（跟随系统 / 浅色 / 深色），选中后立即生效并持久化。
-  Future<void> _pickThemeMode() async {
-    final current = widget.themeMode;
-    final picked = await showDialog<ThemeMode>(
-      context: context,
-      builder: (ctx) => AppDialog(
-        title: '外观模式',
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final mode in ThemeMode.values) ...[
-              _ThemeOptionRow(
-                label: _themeModeLabel(mode),
-                selected: mode == current,
-                onTap: () => Navigator.of(ctx).pop(mode),
-              ),
-            ],
-          ],
+  Future<void> _openReimbursementSettings() async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => ReimbursementSettingsPage(
+          policy: widget.policy,
+          onSave: widget.onSavePolicy,
         ),
       ),
     );
-    if (picked != null && picked != current) {
-      widget.onChangeThemeMode(picked);
-    }
+    if (mounted && saved == true) _snack('报销规则已保存');
   }
 
   static String _themeModeLabel(ThemeMode mode) {
@@ -556,8 +558,8 @@ class _MinePageState extends State<MinePage> {
           title: '导入数据',
           content: Text(
             '备份文件（备份于 ${parsed.manifest.createdAt}）将如何导入？\n'
-            '合并：保留现有数据，只加入备份中不存在的报销单。\n'
-            '覆盖：清空当前数据，替换为备份内容。',
+            '合并：加入新单据，保留当前默认报销规则。\n'
+            '覆盖：用备份替换当前单据和默认报销规则。',
             style: TextStyle(fontSize: 14, color: c.fgMuted, height: 1.5),
           ),
           actions: [
@@ -672,40 +674,3 @@ class _MinePageState extends State<MinePage> {
 
 /// 导入方式：合并（保留现有，按 id 去重）或覆盖（清空替换）。
 enum _ImportMode { merge, overwrite }
-
-/// 外观模式选择对话框里的单行选项：左侧名称，右侧选中态圆点。
-class _ThemeOptionRow extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _ThemeOptionRow({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(label, style: TextStyle(fontSize: 14, color: c.fg)),
-            ),
-            Icon(
-              selected ? Icons.check_circle : Icons.circle_outlined,
-              size: 20,
-              color: selected ? c.accent : c.fgSoft,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}

@@ -1,4 +1,4 @@
-// 公司还欠我卡片：渐变背景 + 大字金额，置于「我的」页顶部。
+// 待报销金额卡片。
 import 'package:flutter/material.dart';
 
 import '../../../core/utils/format.dart';
@@ -35,7 +35,7 @@ class OwedCard extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               Text(
-                '公司欠我',
+                '待报销退补金额',
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -52,14 +52,6 @@ class OwedCard extends StatelessWidget {
               fontWeight: FontWeight.w900,
               color: Colors.white,
               letterSpacing: -0.03,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            total > 0 ? '待报销即未归档的退补金额总和' : '公司还清了报销款！！！',
-            style: TextStyle(
-              fontSize: 12,
-              color: Colors.white.withValues(alpha: 0.8),
             ),
           ),
         ],

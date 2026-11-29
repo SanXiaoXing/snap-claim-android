@@ -92,15 +92,13 @@ class _EditorPageState extends State<EditorPage> {
     savedAt: DateTime.now(),
   );
 
-  /// 差补金额 = 出差天数 × 每日差补标准（100 元/天）。
-  /// 按自然天计（含首尾两天），仅比较日期部分。
   double get _allowance {
-    final days =
-        DateTime.utc(_end.year, _end.month, _end.day)
-            .difference(DateTime.utc(_start.year, _start.month, _start.day))
-            .inDays +
-        1;
-    return days * 100;
+    final claim = widget.claim;
+    if (DateUtils.isSameDay(_start, claim.startDate) &&
+        DateUtils.isSameDay(_end, claim.endDate)) {
+      return claim.allowance;
+    }
+    return claim.policy.allowanceFor(_start, _end);
   }
 
   Future<void> _pickDateRange() async {
@@ -110,7 +108,7 @@ class _EditorPageState extends State<EditorPage> {
       firstDate: DateTime(2020),
       lastDate: DateTime(2100),
     );
-    if (picked == null) return;
+    if (!mounted || picked == null) return;
     setState(() {
       _start = picked.start;
       _end = picked.end;
@@ -713,14 +711,18 @@ class _QuickAddSheetState extends State<_QuickAddSheet> {
                               ),
                             ],
                           ),
-                          for (final categories in [
-                            RecordCategory.values.take(3),
-                            RecordCategory.values.skip(3),
-                          ])
+                          for (
+                            var offset = 0;
+                            offset < RecordCategory.values.length;
+                            offset += 3
+                          )
                             Row(
                               spacing: 8,
                               children: [
-                                for (final category in categories)
+                                for (final category
+                                    in RecordCategory.values
+                                        .skip(offset)
+                                        .take(3))
                                   Expanded(
                                     child: _choice(
                                       category.label,
@@ -729,6 +731,13 @@ class _QuickAddSheetState extends State<_QuickAddSheet> {
                                       category: category,
                                     ),
                                   ),
+                                for (
+                                  var remaining =
+                                      RecordCategory.values.length - offset;
+                                  remaining < 3;
+                                  remaining++
+                                )
+                                  const Spacer(),
                               ],
                             ),
                           if (!_excess && _category == RecordCategory.car)

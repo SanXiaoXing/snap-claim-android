@@ -6,8 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:snap_claim_android/app/theme.dart';
 import 'package:snap_claim_android/features/invoice/models/claim.dart';
+import 'package:snap_claim_android/features/invoice/models/reimbursement_policy.dart';
 import 'package:snap_claim_android/features/invoice/pages/main_shell.dart';
 import 'package:snap_claim_android/features/invoice/widgets/ai_mascot.dart';
+import 'package:snap_claim_android/features/invoice/widgets/create_cta.dart';
 import 'package:snap_claim_android/features/invoice/widgets/floating_control_surface.dart';
 import 'package:snap_claim_android/features/invoice/widgets/floating_tab_bar.dart';
 
@@ -26,6 +28,11 @@ Widget _shell({
   int initialTab = 0,
   bool reduceMotion = false,
   ThemeData? theme,
+  ThemeMode themeMode = ThemeMode.system,
+  ValueChanged<ThemeMode>? onChangeThemeMode,
+  ReimbursementPolicy policy = ReimbursementPolicy.standard,
+  Future<void> Function(ReimbursementPolicy)? onSavePolicy,
+  ValueChanged<Claim>? onSaveClaim,
 }) {
   return MaterialApp(
     theme: theme,
@@ -37,12 +44,14 @@ Widget _shell({
     home: MainShell(
       key: shellKey ?? key,
       claims: [_claim()],
-      onSaveClaim: (_) {},
+      policy: policy,
+      onSavePolicy: onSavePolicy ?? (_) async {},
+      onSaveClaim: onSaveClaim ?? (_) {},
       onArchiveClaim: (_) {},
       onRestoreClaim: (_) {},
       onDeleteClaim: (_) {},
-      themeMode: ThemeMode.system,
-      onChangeThemeMode: (_) {},
+      themeMode: themeMode,
+      onChangeThemeMode: onChangeThemeMode ?? (_) {},
       onDataRestored: () async {},
       initialTab: initialTab,
     ),
@@ -67,6 +76,108 @@ Future<void> _pumpFrames(WidgetTester tester, [int n = 8]) async {
 }
 
 void main() {
+  testWidgets('我的保存自定义报销规则后，首页新单采用新规则', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final key = GlobalKey<MainShellState>();
+    var policy = ReimbursementPolicy.standard;
+    Claim? savedClaim;
+    await tester.pumpWidget(
+      StatefulBuilder(
+        builder: (context, setState) => _shell(
+          shellKey: key,
+          initialTab: 2,
+          reduceMotion: true,
+          theme: buildLightTheme(),
+          policy: policy,
+          onSavePolicy: (value) async => setState(() => policy = value),
+          onSaveClaim: (value) => savedClaim = value,
+        ),
+      ),
+    );
+    await _pumpFrames(tester);
+
+    final settings = find.text('报销规则');
+    await tester.ensureVisible(settings);
+    await tester.tap(settings);
+    await _pumpFrames(tester);
+
+    final rate = find.byType(TextFormField);
+    await tester.enterText(rate, '-1');
+    await tester.tap(find.text('保存'));
+    await _pumpFrames(tester);
+    expect(find.text('请输入 0 至 999999.99 元，最多两位小数'), findsOneWidget);
+
+    await tester.enterText(rate, '75.25');
+    await tester.tap(find.byKey(const ValueKey(ClaimExpense.train)));
+    await _pumpFrames(tester);
+    final menu = find.byKey(const ValueKey('settings-option-menu'));
+    await tester.tap(find.descendant(of: menu, matching: find.text('其他')));
+    await _pumpFrames(tester);
+    await tester.tap(find.text('保存'));
+    await _pumpFrames(tester);
+    expect(policy.dailyAllowanceCents, 7525);
+    expect(policy.groupFor(ClaimExpense.train), SettlementGroup.other);
+
+    key.currentState!.selectTab(0);
+    await _pumpFrames(tester);
+    await tester.tap(find.byType(CreateCta));
+    await _pumpFrames(tester);
+    expect(find.text('¥75.25'), findsWidgets);
+    await tester.tap(find.text('保存'));
+    await _pumpFrames(tester);
+    expect(savedClaim?.allowance, 75.25);
+    expect(
+      savedClaim?.policy.groupFor(ClaimExpense.train),
+      SettlementGroup.other,
+    );
+  });
+
+  testWidgets('外观模式使用固定顺序的原位菜单并更新当前值', (tester) async {
+    var current = ThemeMode.dark;
+    await tester.pumpWidget(
+      StatefulBuilder(
+        builder: (context, setState) => _shell(
+          initialTab: 2,
+          reduceMotion: true,
+          theme: current == ThemeMode.dark
+              ? buildDarkTheme()
+              : buildLightTheme(),
+          themeMode: current,
+          onChangeThemeMode: (mode) => setState(() => current = mode),
+        ),
+      ),
+    );
+    await _pumpFrames(tester);
+    final rowTitle = find.text('外观模式');
+    await tester.ensureVisible(rowTitle);
+    await tester.tap(rowTitle);
+    await _pumpFrames(tester);
+
+    final menu = find.byKey(const ValueKey('settings-option-menu'));
+    Finder option(String label) =>
+        find.descendant(of: menu, matching: find.text(label));
+    final systemY = tester.getTopLeft(option('跟随系统')).dy;
+    final lightY = tester.getTopLeft(option('浅色')).dy;
+    final darkY = tester.getTopLeft(option('深色')).dy;
+    expect(systemY, lessThan(lightY));
+    expect(lightY, lessThan(darkY));
+    final selected = find.ancestor(
+      of: option('深色'),
+      matching: find.byType(Material),
+    );
+    expect(
+      tester.widget<Material>(selected.first).color,
+      AppColorScheme.dark.fg.withValues(alpha: 0.12),
+    );
+
+    await tester.tap(option('浅色'));
+    await _pumpFrames(tester);
+    expect(current, ThemeMode.light);
+    expect(menu, findsNothing);
+    expect(find.text('浅色'), findsOneWidget);
+  });
+
   testWidgets('initialTab=2 启动时胶囊停在「我的」', (tester) async {
     await tester.pumpWidget(_shell(key: const ValueKey('tab0'), initialTab: 0));
     await _pumpFrames(tester);

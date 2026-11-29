@@ -1,4 +1,4 @@
-// 报销汇总卡片：总额 + 人民币大写 + 六行分类明细。
+// 报销汇总卡片：总额 + 人民币大写 + 分项明细。
 import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';

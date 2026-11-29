@@ -1,7 +1,7 @@
 // 报销明细记录模型与票据分类。
 import 'package:flutter/material.dart';
 
-/// 票据分类，对应原型中的火车 / 飞机 / 酒店 / 用车四类标签。
+/// 报销明细的费用类别。
 enum RecordCategory {
   train(
     label: '火车',
@@ -44,6 +44,13 @@ enum RecordCategory {
     base: Color(0xFFEC4899),
     lightFg: Color(0xFFDB2777),
     darkFg: Color(0xFFF472B6),
+  ),
+  other(
+    label: '其他',
+    icon: Icons.receipt_long_outlined,
+    base: Color(0xFF64748B),
+    lightFg: Color(0xFF475569),
+    darkFg: Color(0xFFCBD5E1),
   );
 
   final String label;

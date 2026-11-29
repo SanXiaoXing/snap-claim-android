@@ -168,26 +168,6 @@ class _AiSettingsPageState extends State<AiSettingsPage> {
     );
   }
 
-  Widget _card({required String title, required List<Widget> children}) {
-    final c = context.colors;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: cardDecoration(c),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.fg),
-          ),
-          const SizedBox(height: 8),
-          ...children,
-        ],
-      ),
-    );
-  }
-
   Future<void> _openModelSheet() async {
     final current = _isPreset(_modelSelection) || _modelSelection == kAiModelCustomId
         ? _modelSelection
@@ -254,13 +234,6 @@ class _AiSettingsPageState extends State<AiSettingsPage> {
                     child: Text(
                       '选择模型',
                       style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: sc.fg),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                    child: Text(
-                      '可选预设，或填写智谱其他模型 id',
-                      style: TextStyle(fontSize: 12, color: sc.fgMuted),
                     ),
                   ),
                   for (final p in _kModelPresets) tile(p.$1, p.$1, p.$2),
@@ -339,12 +312,7 @@ class _AiSettingsPageState extends State<AiSettingsPage> {
             keyboardType: TextInputType.text,
             onChanged: (_) => setState(() {}),
             style: TextStyle(fontSize: 14, color: c.fg),
-            decoration: _inputDeco('例如 glm-4-air'),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            '填写智谱开放平台里的完整模型 id，需与接口一致。',
-            style: TextStyle(fontSize: 11, color: c.fgSoft, height: 1.4),
+            decoration: _inputDeco('模型 ID，如 glm-4-air'),
           ),
         ],
       ],
@@ -358,7 +326,7 @@ class _AiSettingsPageState extends State<AiSettingsPage> {
       child: OutlinedButton.icon(
         onPressed: _openApiKeyPortal,
         icon: const Icon(Icons.open_in_new, size: 16),
-        label: const Text('去申请 API Key'),
+        label: const Text('获取 API Key'),
         style: OutlinedButton.styleFrom(
           foregroundColor: c.accent,
           side: BorderSide(color: c.accent.withValues(alpha: 0.45)),
@@ -392,39 +360,17 @@ class _AiSettingsPageState extends State<AiSettingsPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _card(
-                          title: '使用说明',
-                          children: [
-                            Text(
-                              '配置 API Key 与模型后，即可在 AI 弹层中生成「情况说明」。'
-                              '点「生成」时，输入内容会发送到你配置的模型接口；'
-                              'App 不自建服务器、不代管 Key。Key 仅保存在本机，'
-                              '并会随「导出数据」写入 .snapbackup。',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: c.fgMuted,
-                                height: 1.55,
-                              ),
-                            ),
-                          ],
+                        Text(
+                          '生成时，输入内容和 API Key 会发送至所配置的模型接口。'
+                          '导出的备份包含已保存的 API Key，请妥善保管。',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: c.fgMuted,
+                            height: 1.55,
+                          ),
                         ),
-                        const SizedBox(height: 16),
-                        _card(
-                          title: '还没有 API Key？',
-                          children: [
-                            Text(
-                              '可前往开放平台注册并创建 API Key，粘贴到下方即可。',
-                              style: TextStyle(fontSize: 12, color: c.fgMuted, height: 1.5),
-                            ),
-                            const SizedBox(height: 12),
-                            _portalButton(),
-                            const SizedBox(height: 8),
-                            Text(
-                              kApiKeyPortalUrl,
-                              style: TextStyle(fontSize: 11, color: c.fgSoft),
-                            ),
-                          ],
-                        ),
+                        const SizedBox(height: 12),
+                        _portalButton(),
                         const SizedBox(height: 16),
                         Container(
                           width: double.infinity,

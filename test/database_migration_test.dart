@@ -8,7 +8,12 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'package:snap_claim_android/core/backup/backup_service.dart';
 import 'package:snap_claim_android/core/database/database.dart';
+import 'package:snap_claim_android/features/invoice/models/claim.dart';
+import 'package:snap_claim_android/features/invoice/models/record.dart';
+import 'package:snap_claim_android/features/invoice/models/reimbursement_policy.dart';
+import 'package:snap_claim_android/features/settings/models/stats_breakdown.dart';
 
 void main() {
   setUpAll(() {
@@ -242,5 +247,125 @@ void main() {
     expect(after.first.id, 'c_old_2');
     // 剩余报销单的退补金额（月度分布统计口径）随实际数据变化。
     expect(after.first.balanceAmount, 400.0); // 火车 300 + 差补 100
+  });
+
+  test('旧版规则缺少其他类别时使用默认归属', () {
+    final policy = ReimbursementPolicy.decode(
+      '{"dailyAllowanceCents":7505,"groups":{"train":"advance"}}',
+    );
+    expect(policy.dailyAllowanceCents, 7505);
+    expect(policy.groupFor(ClaimExpense.train), SettlementGroup.advance);
+    expect(policy.groupFor(ClaimExpense.other), SettlementGroup.other);
+  });
+
+  test('默认规则与单据规则独立保存，并按导入模式恢复', () async {
+    await databaseFactory.setDatabasesPath(tmpDir.path);
+    final appDb = AppDatabase.instance;
+    final standard = await appDb.loadReimbursementPolicy();
+    final custom = ReimbursementPolicy(
+      dailyAllowanceCents: 7505,
+      groups: {
+        ClaimExpense.train: SettlementGroup.advance,
+        ClaimExpense.cityCar: SettlementGroup.balance,
+        ClaimExpense.roundTripCar: SettlementGroup.excluded,
+        ClaimExpense.hotel: SettlementGroup.other,
+        ClaimExpense.other: SettlementGroup.balance,
+      },
+    );
+    final day = DateTime(2026, 7, 5, 23, 30);
+    final oldClaim = Claim.draft(date: day, policy: standard);
+    final newClaim = Claim.draft(
+      date: day.add(const Duration(minutes: 1)),
+      policy: custom,
+      records: const [
+        Record(
+          id: 'train',
+          category: RecordCategory.train,
+          title: '',
+          subtitle: '',
+          amount: 80,
+        ),
+        Record(
+          id: 'city',
+          category: RecordCategory.car,
+          title: '',
+          subtitle: '',
+          amount: 30,
+        ),
+        Record(
+          id: 'round',
+          category: RecordCategory.car,
+          title: '',
+          subtitle: '',
+          amount: 40,
+          carTripType: CarTripType.roundTrip,
+        ),
+        Record(
+          id: 'hotel',
+          category: RecordCategory.hotel,
+          title: '',
+          subtitle: '',
+          amount: 25,
+        ),
+        Record(
+          id: 'other',
+          category: RecordCategory.other,
+          title: '行李寄存',
+          subtitle: '',
+          amount: 15,
+        ),
+      ],
+    ).copyWith(excessAmount: 10);
+    expect(custom.allowanceFor(day, DateTime(2026, 7, 7)), 225.15);
+    await appDb.upsertClaim(oldClaim);
+    await appDb.saveReimbursementPolicy(custom);
+    await appDb.upsertClaim(newClaim);
+
+    final backupPath = '${tmpDir.path}/policy_backup.sqlite';
+    await (await appDb.database).execute('VACUUM INTO ?', [backupPath]);
+    await appDb.close();
+    final localDir = await Directory('${tmpDir.path}/local').create();
+    await databaseFactory.setDatabasesPath(localDir.path);
+
+    expect(await appDb.mergeClaimsFromBackup(backupPath), 2);
+    expect((await appDb.loadReimbursementPolicy()).dailyAllowanceCents, 10000);
+    final merged = await appDb.getAllClaims();
+    expect(merged.map((claim) => claim.balanceAmount), [110.05, 100.0]);
+    expect(merged.first.records.last.category, RecordCategory.other);
+    expect(
+      merged.first.summaryRows.firstWhere((row) => row.label == '其他金额').amount,
+      25,
+    );
+    expect(
+      merged.first.summaryRows.firstWhere((row) => row.label == '预借金额').amount,
+      80,
+    );
+    expect(merged.first.total, 275.05);
+    final breakdown = StatsBreakdown.compute(merged);
+    expect(breakdown.advance.slices.single.label, '火车');
+    expect(breakdown.advance.net, 80);
+    expect(breakdown.other.net, 25);
+    expect(breakdown.other.slices.single.label, '酒店');
+    expect(breakdown.balance.net, 210.05);
+    expect(breakdown.balance.slices.map((slice) => slice.label), [
+      '差补',
+      '市内交通',
+      '其他',
+    ]);
+
+    await BackupService.instance.restore(await File(backupPath).readAsBytes());
+    final restoredPolicy = await appDb.loadReimbursementPolicy();
+    expect(restoredPolicy.dailyAllowanceCents, 7505);
+    expect(restoredPolicy.groupFor(ClaimExpense.hotel), SettlementGroup.other);
+    expect(
+      restoredPolicy.groupFor(ClaimExpense.other),
+      SettlementGroup.balance,
+    );
+    expect(
+      (await appDb.getAllClaims()).first.policy.groupFor(
+        ClaimExpense.roundTripCar,
+      ),
+      SettlementGroup.excluded,
+    );
   });
 }

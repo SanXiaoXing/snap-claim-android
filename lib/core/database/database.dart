@@ -4,13 +4,15 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../features/invoice/models/claim.dart';
 import '../../features/invoice/models/record.dart';
+import '../../features/invoice/models/reimbursement_policy.dart';
 
 class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
 
   /// 当前数据库 schema 版本，备份校验与 openDatabase 共用同一来源。
-  static const int schemaVersion = 4;
+  /// v6 扩大费用类别及归属的取值范围。旧版应用无法正确读取新取值。
+  static const int schemaVersion = 6;
 
   Database? _db;
 
@@ -48,7 +50,8 @@ class AppDatabase {
         allowance     REAL NOT NULL DEFAULT 0,
         excess_amount REAL NOT NULL DEFAULT 0,
         archived      INTEGER NOT NULL DEFAULT 0,
-        submitted_to_finance INTEGER NOT NULL DEFAULT 0
+        submitted_to_finance INTEGER NOT NULL DEFAULT 0,
+        reimbursement_policy TEXT
       )
     ''');
     await db.execute('''
@@ -64,10 +67,18 @@ class AppDatabase {
         FOREIGN KEY (claim_id) REFERENCES claims(id) ON DELETE CASCADE
       )
     ''');
+    await _createSettingsTable(db);
   }
 
+  static Future<void> _createSettingsTable(Database db) => db.execute('''
+    CREATE TABLE IF NOT EXISTS reimbursement_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      policy TEXT NOT NULL
+    )
+  ''');
+
   /// 将老版本库迁移到当前 schema，保证旧数据不丢失：
-  /// 只增列不改表，且每步先检查列是否已存在（幂等），
+  /// 增列前检查其是否已存在（幂等），
   /// 避免升级中断 / 重复迁移等异常状态导致 ALTER TABLE 崩溃。
   static Future<void> upgradeSchema(Database db, int oldVersion) async {
     // v2：新增 archived 列（归档 = 已报销）。
@@ -88,6 +99,14 @@ class AppDatabase {
         'ALTER TABLE claims ADD COLUMN submitted_to_finance INTEGER NOT NULL DEFAULT 0',
       );
     }
+    if (oldVersion < 5) {
+      if (!await _hasColumn(db, 'claims', 'reimbursement_policy')) {
+        await db.execute(
+          'ALTER TABLE claims ADD COLUMN reimbursement_policy TEXT',
+        );
+      }
+      await _createSettingsTable(db);
+    }
   }
 
   /// 查询表是否已存在某列（PRAGMA table_info 为空表示表不存在，同样返回 false）。
@@ -98,6 +117,20 @@ class AppDatabase {
   ) async {
     final rows = await db.rawQuery('PRAGMA table_info($table)');
     return rows.any((r) => r['name'] == column);
+  }
+
+  Future<ReimbursementPolicy> loadReimbursementPolicy() async {
+    final db = await _database();
+    final rows = await db.query('reimbursement_settings');
+    return ReimbursementPolicy.decode(rows.firstOrNull?['policy'] as String?);
+  }
+
+  Future<void> saveReimbursementPolicy(ReimbursementPolicy policy) async {
+    final db = await _database();
+    await db.insert('reimbursement_settings', {
+      'id': 1,
+      'policy': policy.encode(),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   /// 加载全部报销单（含明细），按 savedAt 倒序返回。
@@ -133,6 +166,7 @@ class AppDatabase {
         'excess_amount': claim.excessAmount,
         'archived': claim.archived ? 1 : 0,
         'submitted_to_finance': claim.submittedToFinance ? 1 : 0,
+        'reimbursement_policy': claim.policy.encode(),
       }, conflictAlgorithm: ConflictAlgorithm.replace);
       for (var i = 0; i < claim.records.length; i++) {
         final r = claim.records[i];
@@ -188,6 +222,7 @@ class AppDatabase {
             'excess_amount': (row['excess_amount'] as num?)?.toDouble() ?? 0,
             'archived': (row['archived'] as int?) ?? 0,
             'submitted_to_finance': (row['submitted_to_finance'] as int?) ?? 0,
+            'reimbursement_policy': row['reimbursement_policy'] as String?,
           }, conflictAlgorithm: ConflictAlgorithm.ignore);
           for (final record in recordRows) {
             await txn.insert('records', {
@@ -234,6 +269,9 @@ class AppDatabase {
       startDate: DateTime.fromMillisecondsSinceEpoch(row['start_date'] as int),
       endDate: DateTime.fromMillisecondsSinceEpoch(row['end_date'] as int),
       savedAt: DateTime.fromMillisecondsSinceEpoch(row['saved_at'] as int),
+      policy: ReimbursementPolicy.decode(
+        row['reimbursement_policy'] as String?,
+      ),
       allowance: (row['allowance'] as num?)?.toDouble() ?? 0,
       excessAmount: (row['excess_amount'] as num?)?.toDouble() ?? 0,
       archived: (row['archived'] as int? ?? 0) != 0,

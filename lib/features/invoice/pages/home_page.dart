@@ -1,8 +1,9 @@
-// 首页：问候 + 圆形创建入口 + 最近报销单。
+// 首页：创建入口和最近报销单。
 import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';
 import '../models/claim.dart';
+import '../models/reimbursement_policy.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/claim_card.dart';
 import '../widgets/create_cta.dart';
@@ -10,37 +11,24 @@ import '../widgets/empty_hint.dart';
 import 'detail_page.dart';
 import 'editor_page.dart';
 
-class HomePage extends StatefulWidget {
+class HomePage extends StatelessWidget {
   final List<Claim> claims;
+  final ReimbursementPolicy policy;
   final ValueChanged<Claim> onSaveClaim;
   final VoidCallback onSeeAll;
 
   const HomePage({
     super.key,
     required this.claims,
+    required this.policy,
     required this.onSaveClaim,
     required this.onSeeAll,
   });
 
   @override
-  State<HomePage> createState() => _HomePageState();
-}
-
-class _HomePageState extends State<HomePage> {
-  String _greeting() {
-    final h = DateTime.now().hour;
-    if (h < 5) return '凌晨好';
-    if (h < 9) return '早上好';
-    if (h < 12) return '上午好';
-    if (h < 14) return '中午好';
-    if (h < 18) return '下午好';
-    return '晚上好';
-  }
-
-  @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final recent = widget.claims.take(3).toList();
+    final recent = claims.take(3).toList();
     return Column(
       children: [
         AppTopBar(title: 'SnapClaim', displayFont: true),
@@ -50,27 +38,13 @@ class _HomePageState extends State<HomePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const SizedBox(height: 4),
-                Text(
-                  '${_greeting()}，又到给钱包回血的时候了！',
-                  style: TextStyle(fontSize: 13, color: c.fgMuted),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '新建报销',
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    color: c.fg,
-                  ),
-                ),
                 const SizedBox(height: 24),
                 Center(child: CreateCta(onTap: () => _openEditor(context))),
                 const SizedBox(height: 24),
                 Row(
                   children: [
                     Text(
-                      '最近单子',
+                      '最近报销单',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -79,7 +53,7 @@ class _HomePageState extends State<HomePage> {
                     ),
                     const Spacer(),
                     GestureDetector(
-                      onTap: widget.onSeeAll,
+                      onTap: onSeeAll,
                       child: Text(
                         '查看全部',
                         style: TextStyle(fontSize: 12, color: c.fgSoft),
@@ -91,7 +65,7 @@ class _HomePageState extends State<HomePage> {
                 if (recent.isEmpty)
                   const EmptyHint(
                     icon: Icons.inbox_outlined,
-                    text: '还没报销单，点上方按钮开启搞钱模式！',
+                    text: '暂无报销单',
                     card: true,
                   )
                 else
@@ -101,7 +75,7 @@ class _HomePageState extends State<HomePage> {
                         ClaimCard(
                           claim: claim,
                           onTap: () => _openDetail(context, claim),
-                          onSaveClaim: widget.onSaveClaim,
+                          onSaveClaim: onSaveClaim,
                         ),
                         const SizedBox(height: 12),
                       ],
@@ -121,15 +95,8 @@ class _HomePageState extends State<HomePage> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => EditorPage(
-          claim: Claim(
-            id: '${now.microsecondsSinceEpoch}',
-            name: '',
-            startDate: now,
-            endDate: now,
-            records: const [],
-            savedAt: now,
-          ),
-          onSave: widget.onSaveClaim,
+          claim: Claim.draft(date: now, policy: policy),
+          onSave: onSaveClaim,
         ),
       ),
     );
@@ -138,7 +105,7 @@ class _HomePageState extends State<HomePage> {
   void _openDetail(BuildContext context, Claim claim) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => DetailPage(claim: claim, onSave: widget.onSaveClaim),
+        builder: (_) => DetailPage(claim: claim, onSave: onSaveClaim),
       ),
     );
   }

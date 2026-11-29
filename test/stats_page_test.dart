@@ -75,10 +75,24 @@ Claim _mixedClaim(
 }
 
 Future<void> _pump(WidgetTester tester, StatsPage page) async {
-  await tester.pumpWidget(
-    MaterialApp(theme: buildLightTheme(), home: page),
-  );
+  await tester.pumpWidget(MaterialApp(theme: buildLightTheme(), home: page));
   await tester.pumpAndSettle();
+}
+
+Finder get _monthAmount => find.descendant(
+  of: find.byKey(const ValueKey('stats-month-amount')),
+  matching: find.byType(Text),
+);
+
+Future<void> _selectMonth(WidgetTester tester, int month) async {
+  final target = find.byKey(ValueKey('stats-month-$month'));
+  await tester.ensureVisible(target);
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+void _expectMonthAmount(WidgetTester tester, String amount) {
+  expect(tester.widget<Text>(_monthAmount).data, amount);
 }
 
 void main() {
@@ -90,9 +104,8 @@ void main() {
     await _pump(tester, StatsPage(claims: [claim]));
 
     // 退补金额口径：7 月显示 ¥698。
-    expect(find.text('¥698'), findsOneWidget);
-    // 总金额口径（含预借/超标）不应出现。
-    expect(find.text('¥2,048'), findsNothing);
+    await _selectMonth(tester, 7);
+    _expectMonthAmount(tester, '¥698.00');
     // 若使用 total 口径，7 月会显示 ¥2,048，且不会出现 ¥698。
     expect(claim.total, 2048.0);
     expect(claim.balanceAmount, 698.0);
@@ -134,14 +147,13 @@ void main() {
 
     await _pump(tester, StatsPage(claims: [july, aug]));
 
-    expect(find.text('¥698'), findsOneWidget);
-    expect(find.text('¥653'), findsOneWidget);
-    // 总金额口径的数值不应出现在月度分布中。
-    expect(find.text('¥1,053'), findsNothing);
-    expect(find.text('¥2,048'), findsNothing);
+    await _selectMonth(tester, 7);
+    _expectMonthAmount(tester, '¥698.00');
+    await _selectMonth(tester, 8);
+    _expectMonthAmount(tester, '¥653.00');
     // 累计退补 = 698 + 653 = 1351，与月度分布合计一致（同口径）。
-    // 该金额同时展示在年度大卡片、「累计退补」指标卡与「退补构成」合计三处。
-    expect(find.text('¥1,351.00'), findsNWidgets(3));
+    // 年度总览与退补构成显示同一合计。
+    expect(find.text('¥1,351.00'), findsNWidgets(2));
   });
 
   testWidgets('删除归档数据后统计随最新数据重算', (tester) async {
@@ -151,14 +163,45 @@ void main() {
     await _pump(tester, StatsPage(claims: claims));
 
     // 删除前：7 月 ¥698、8 月 ¥698（deleted 退补 = 553+35+10+100 = 698）。
-    expect(find.text('¥698'), findsNWidgets(2));
+    await _selectMonth(tester, 8);
+    _expectMonthAmount(tester, '¥698.00');
 
     // 模拟归档页删除后上层更新数据，重新进入统计页。
     claims = [kept];
     await _pump(tester, StatsPage(claims: claims));
 
     // 删除后：只剩 7 月 ¥698，8 月金额消失。
-    expect(find.text('¥698'), findsOneWidget);
+    _expectMonthAmount(tester, '无单据');
+    await _selectMonth(tester, 7);
+    _expectMonthAmount(tester, '¥698.00');
+  });
+
+  testWidgets('小屏大字号下月度区分负金额、零金额和无单据', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 620));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final negative = _mixedClaim('negative', 4, excess: 698);
+    final zero = _mixedClaim('zero', 5, excess: 598);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildDarkTheme(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: StatsPage(claims: [negative, zero]),
+      ),
+    );
+    await _selectMonth(tester, 4);
+    _expectMonthAmount(tester, '-¥100.00');
+    await _selectMonth(tester, 5);
+    _expectMonthAmount(tester, '¥0.00');
+    await _selectMonth(tester, 3);
+    _expectMonthAmount(tester, '无单据');
+    expect(find.text('-108.4%'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('类别占比按退补 / 预借分组，展示真实百分比', (tester) async {
@@ -183,8 +226,9 @@ void main() {
 
     // 超标 100 占退补毛额 798 的 12.5%，以负数展示。
     expect(find.text('-12.5%'), findsOneWidget);
-    expect(find.text('-¥100'), findsOneWidget);
-    // 退补构成合计 = 798 − 100 = 698，与年度大卡片、累计退补指标卡同口径。
+    expect(find.text('-¥100.00'), findsOneWidget);
+    // 年度总览、当月退补、退补构成都显示 ¥698.00。
+    await _selectMonth(tester, 7);
     expect(find.text('¥698.00'), findsNWidgets(3));
   });
 
