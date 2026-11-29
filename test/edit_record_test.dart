@@ -6,6 +6,82 @@ import 'package:snap_claim_android/features/invoice/models/record.dart';
 import 'package:snap_claim_android/features/invoice/pages/editor_page.dart';
 
 void main() {
+  testWidgets('右下角加号直达录入，取消图片识别后保留手动输入', (tester) async {
+    final date = DateTime(2026, 11, 29);
+    final claim = Claim(
+      id: 'quick-add',
+      name: '测试报销单',
+      startDate: date,
+      endDate: date,
+      records: const [],
+      savedAt: date,
+    );
+    Claim? saved;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildLightTheme(),
+        home: EditorPage(claim: claim, onSave: (value) => saved = value),
+      ),
+    );
+
+    expect(find.text('添加明细'), findsNothing);
+    final trigger = find.byTooltip('添加明细');
+    final fab = find.byType(FloatingActionButton);
+    expect(tester.getSize(fab), const Size.square(floatingButtonDiameter));
+    expect(
+      tester.getBottomRight(find.byType(Scaffold)) - tester.getBottomRight(fab),
+      const Offset(20, 24),
+    );
+    expect(
+      find.descendant(of: trigger, matching: find.byIcon(Icons.add)),
+      findsOneWidget,
+    );
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+
+    final add = find.widgetWithText(TextButton, '添加');
+    final amount = find.widgetWithText(TextField, '金额');
+    expect(tester.widget<TextButton>(add).onPressed, isNull);
+    expect(tester.widget<TextField>(amount).focusNode!.hasFocus, isFalse);
+    expect(find.text('扫二维码'), findsOneWidget);
+    await tester.tap(find.text('地铁费'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(amount).focusNode!.hasFocus, isTrue);
+    await tester.enterText(amount, '6.50');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    expect(tester.getBottomRight(add).dy, lessThan(320));
+    expect(tester.takeException(), isNull);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('图片识别'));
+    await tester.pumpAndSettle();
+    expect(find.text('从相册选择'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(amount).controller!.text, '6.50');
+    expect(tester.widget<TextButton>(add).onPressed, isNotNull);
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(find.text('明细记录（1）'), findsOneWidget);
+
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, '超标金额'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, '超标金额'), '20');
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(TextButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(saved!.records.single.category, RecordCategory.subway);
+    expect(saved!.records.single.amount, 6.5);
+    expect(saved!.excessAmount, 20);
+  });
+
   testWidgets('修改已有明细后保存，保留 ID 并更新所有字段', (tester) async {
     final original = Record(
       id: 'existing',

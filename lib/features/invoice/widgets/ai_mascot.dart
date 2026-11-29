@@ -357,7 +357,7 @@ class _AiBallButtonState extends State<AiBallButton> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    const size = 58.0;
+    const size = floatingButtonDiameter;
 
     return Semantics(
       button: true,

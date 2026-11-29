@@ -189,20 +189,11 @@ Container(padding:16, cardDecoration) ─ Column
 
 ---
 
-# 9. 浮动按钮 FAB（FabMenu）
+# 9. 浮动按钮与明细录入
 
-> 编辑页右下角"添加"用 `FabMenu` 扇形菜单，不是普通 `FloatingActionButton`。
-
-布局常量（`fab_menu.dart:37-44`）—— 不要改：
-```
-_fabSize   = 56     // 主按钮直径
-_itemSize  = 48     // 子项直径
-_fabRight  = 18     // 距右
-_fabBottom = 26     // 距底
-_arcRadius = 96     // 主→子中心距离（保证 45° 扇形不重叠）
-```
-- 展开 `380ms`，减少动态时直接跳到目标值（不级联）。
-- 遮罩用 Glassmorphism（`BackdropFilter`），点击空白收起。
+- 编辑页右下角使用绿色圆形「＋」，直径 58 dp，与 AI 按钮共用尺寸。距右 20 dp，距底部安全区 24 dp，无障碍标签为「添加明细」。
+- 点「＋」后打开底部弹层，左上取消、右上添加。费用类别和金额同屏，选定普通费用类别后聚焦金额。
+- 「图片识别」「扫二维码」位于弹层底部，分别进入原有识别流程。「超标金额」仍可单独填写。
 
 首页主创建按钮 `CreateCta`：居中 `140×140` 圆形，accent 渐变 + 呼吸光环（减少动态时停转），按下 `AnimatedScale(0.94)` 即时反馈（`create_cta.dart`）。
 
@@ -218,7 +209,7 @@ _arcRadius = 96     // 主→子中心距离（保证 45° 扇形不重叠）
 - 按钮：`TextButton`（取消/次要，`c.fgMuted`）+ `FilledButton`（主操作，`c.accent`）。
 - **危险操作**（覆盖导入）用 `FilledButton(backgroundColor: c.danger)` 并加明确文案（`mine_page.dart:511-516`）。
 - 内容多时用 `Column(mainAxisSize:min)`，字段用 `ResultLine` 标签/值分行。
-- 表单类弹窗（手动添加）内用 `Wrap` 类型网格 + 底部 `actions` 取消/添加。
+- 已有明细的编辑弹窗使用 `Wrap` 类型网格与底部操作按钮。
 
 ---
 
@@ -291,4 +282,4 @@ SingleChildScrollView(padding 20, bottom 120)
 - [ ] 对话框统一 `c.card` + 圆角 `20`；危险操作 `c.danger`
 - [ ] 设置类页用 `MineRow`+`MineDivider`+`cardDecoration` 分组
 - [ ] 底部留白 `120`；底栏 `SafeArea(top:false)`；勿覆盖键盘默认行为
-- [ ] FAB 用 `FabMenu`（56/48/96 常量）；首页 CTA 用 `CreateCta`
+- [ ] 编辑页 FAB 用圆形「＋」直达添加明细；首页 CTA 用 `CreateCta`

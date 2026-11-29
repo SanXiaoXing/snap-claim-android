@@ -11,7 +11,6 @@ import '../models/record.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/chips.dart';
 import '../widgets/empty_hint.dart';
-import '../widgets/fab_menu.dart';
 import '../widgets/field_widgets.dart';
 import '../widgets/ocr_preview_dialog.dart';
 import '../widgets/record_row.dart';
@@ -44,7 +43,7 @@ class _EditorPageState extends State<EditorPage> {
   late DateTime _start;
   late DateTime _end;
   late List<Record> _records;
-  // 超标金额（人工填写），由 FAB「超标金额」弹窗设置，默认 0。
+  // 超标金额由添加明细弹层单独设置。
   late double _excess;
   // 名称是否自动跟随日期（新建时默认为日期范围，未被手动修改）。
   bool _nameAuto = false;
@@ -182,43 +181,70 @@ class _EditorPageState extends State<EditorPage> {
     }
   }
 
-  void _fabAction(String label) {
-    switch (label) {
-      case '扫码添加':
-        _scanToAdd();
-      case '上传图片':
-        _ocrToAdd();
-      case '手动添加':
-        _manualAdd();
+  Future<void> _addDetails() async {
+    FocusScope.of(context).unfocus();
+    _AddDraft draft = (
+      category: null,
+      trip: CarTripType.city,
+      input: '',
+      excess: false,
+    );
+    String? importError;
+    while (true) {
+      if (!mounted) return;
+      final result = await showModalBottomSheet<_AddResult>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: context.colors.bgSecondary,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        builder: (_) => _QuickAddSheet(draft: draft, importError: importError),
+      );
+      if (!mounted || result == null) return;
+      draft = result.draft;
+      importError = null;
+      switch (result.action) {
+        case _AddAction.manual:
+          _applyManualEntry(draft);
+          return;
+        case _AddAction.image:
+          if (await _ocrToAdd((error) => importError = error)) return;
+        case _AddAction.scan:
+          if (await _scanToAdd()) return;
+      }
     }
   }
 
-  /// 手动添加：选择类型 → 输入金额 → 追加明细或设置超标金额。
-  Future<void> _manualAdd() async {
-    final result = await showDialog<({Record? record, double? excessAmount})>(
-      context: context,
-      builder: (_) => const _ManualAddDialog(),
-    );
-    if (!mounted || result == null) return;
-    final record = result.record;
-    if (record != null) {
-      setState(() => _records = [..._records, record]);
-      // 添加成功是明确的「提交」时刻：视觉 toast 与触感同帧。
+  void _applyManualEntry(_AddDraft draft) {
+    final amount = _entryAmount(draft.input) ?? 0.0;
+    if (draft.excess) {
+      final excess = amount > 0 ? amount : 0.0;
+      setState(() => _excess = excess);
       HapticFeedback.lightImpact();
-      _toast('已添加：${record.category.label} ${fmtMoney(record.amount)}');
+      _toast(excess > 0 ? '已填写超标金额 ${fmtMoney(excess)}' : '已清除超标金额');
       return;
     }
-    final excess = result.excessAmount;
-    if (excess == null) return;
-    setState(() => _excess = excess);
+    final category = draft.category!;
+    final record = Record(
+      id: nextRecordId(),
+      category: category,
+      title: category.label,
+      subtitle: '',
+      amount: amount,
+      carTripType: category == RecordCategory.car ? draft.trip : null,
+    );
+    setState(() => _records = [..._records, record]);
     HapticFeedback.lightImpact();
-    _toast(excess > 0 ? '已填写超标金额 ${fmtMoney(excess)}' : '已清除超标金额');
+    _toast('已添加：${category.label} ${fmtMoney(amount)}');
   }
 
   Future<void> _editRecord(Record record) async {
     final updated = await showDialog<Record>(
       context: context,
-      builder: (_) => _ManualAddDialog(initial: record),
+      builder: (_) => _EditRecordDialog(initial: record),
     );
     if (!mounted || updated == null) return;
     final index = _records.indexWhere((r) => r.id == record.id);
@@ -228,11 +254,11 @@ class _EditorPageState extends State<EditorPage> {
 
   /// 打开扫码页；本次扫到的所有可识别明细统一追加到当前报销单，
   /// 未识别的内容按原文展示。
-  Future<void> _scanToAdd() async {
+  Future<bool> _scanToAdd() async {
     final results = await Navigator.of(context).push<List<QrParseResult>>(
       MaterialPageRoute(builder: (_) => const QrScannerPage()),
     );
-    if (!mounted || results == null || results.isEmpty) return;
+    if (!mounted || results == null || results.isEmpty) return false;
     final records = [
       for (final r in results)
         if (r.record != null) r.record!,
@@ -252,29 +278,31 @@ class _EditorPageState extends State<EditorPage> {
     if (raws.isNotEmpty) {
       _showRawContent(raws.join('\n\n——\n\n'));
     }
+    return true;
   }
 
   /// 拍照 / 选图走 OCR 识别，弹可编辑预览，确认后追加到当前报销单。
-  Future<void> _ocrToAdd() async {
+  Future<bool> _ocrToAdd(ValueChanged<String> onError) async {
     final result = await pickImageAndOcr(context);
-    if (!mounted || result == null) return;
+    if (!mounted || result == null) return false;
     if (result.error != null) {
-      _toast(result.error!);
-      return;
+      onError(result.error!);
+      return false;
     }
     if (result.records.isEmpty) {
-      _toast('未识别到票据信息，请换一张清晰的截图');
-      return;
+      onError('未识别到票据信息，请换一张清晰的截图');
+      return false;
     }
     final added = await showDialog<List<Record>>(
       context: context,
       builder: (_) => OcrPreviewDialog(initial: result.records),
     );
-    if (!mounted || added == null || added.isEmpty) return;
+    if (!mounted || added == null || added.isEmpty) return false;
     setState(() => _records = [..._records, ...added]);
     // 批量追加成功：触感确认（扫码路径的识别反馈已由扫码页在识别成功时给出）。
     HapticFeedback.lightImpact();
     _toast('已添加 ${added.length} 条明细');
+    return true;
   }
 
   void _showRawContent(String raw) {
@@ -311,165 +339,168 @@ class _EditorPageState extends State<EditorPage> {
       },
       child: Scaffold(
         backgroundColor: c.bg,
-        body: Stack(
+        floatingActionButton: Padding(
+          padding: const EdgeInsetsDirectional.only(end: 4, bottom: 8),
+          child: SizedBox.square(
+            dimension: floatingButtonDiameter,
+            child: FloatingActionButton(
+              heroTag: null,
+              tooltip: '添加明细',
+              shape: const CircleBorder(),
+              backgroundColor: c.accent,
+              foregroundColor: Theme.of(context).colorScheme.onPrimary,
+              onPressed: _addDetails,
+              child: const Icon(Icons.add, size: 24),
+            ),
+          ),
+        ),
+        body: Column(
           children: [
-            Column(
-              children: [
-                AppTopBar(
-                  leading: AppIconButton(
-                    icon: Icons.chevron_left,
-                    onTap: _handleBack,
+            AppTopBar(
+              leading: AppIconButton(
+                icon: Icons.chevron_left,
+                onTap: _handleBack,
+              ),
+              title: '报销单',
+              trailing: TextButton(
+                onPressed: _save,
+                style: TextButton.styleFrom(
+                  foregroundColor: c.accent,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
                   ),
-                  title: '报销单',
-                  trailing: TextButton(
-                    onPressed: _save,
-                    style: TextButton.styleFrom(
-                      foregroundColor: c.accent,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      textStyle: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    child: const Text('保存'),
+                  textStyle: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 120),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                child: const Text('保存'),
+              ),
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 120),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // 表单卡片。
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: cardDecoration(c),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          FieldLabel('报销单名称'),
+                          TextField(
+                            controller: _nameCtrl,
+                            onChanged: (v) {
+                              // 用户手动编辑名称后，不再自动跟随日期。
+                              if (v.trim() != _fmtDateRange()) {
+                                _nameAuto = false;
+                              }
+                            },
+                            style: TextStyle(
+                              fontSize: 15,
+                              color: c.fg,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            decoration: InputDecoration(
+                              hintText: '请输入报销单名称',
+                              hintStyle: TextStyle(color: c.fgSoft),
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                vertical: 6,
+                              ),
+                              enabledBorder: UnderlineInputBorder(
+                                borderSide: BorderSide(color: c.border),
+                              ),
+                              focusedBorder: UnderlineInputBorder(
+                                borderSide: BorderSide(
+                                  color: c.accent,
+                                  width: 1.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          FieldLabel('出差日期'),
+                          const SizedBox(height: 6),
+                          DateRangePill(
+                            start: _start,
+                            end: _end,
+                            onTap: _pickDateRange,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    SummaryCard(claim: current),
+                    const SizedBox(height: 16),
+                    Row(
                       children: [
-                        // 表单卡片。
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(16),
-                          decoration: cardDecoration(c),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              FieldLabel('报销单名称'),
-                              TextField(
-                                controller: _nameCtrl,
-                                onChanged: (v) {
-                                  // 用户手动编辑名称后，不再自动跟随日期。
-                                  if (v.trim() != _fmtDateRange()) {
-                                    _nameAuto = false;
-                                  }
-                                },
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  color: c.fg,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                                decoration: InputDecoration(
-                                  hintText: '请输入报销单名称',
-                                  hintStyle: TextStyle(color: c.fgSoft),
-                                  isDense: true,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    vertical: 6,
-                                  ),
-                                  enabledBorder: UnderlineInputBorder(
-                                    borderSide: BorderSide(color: c.border),
-                                  ),
-                                  focusedBorder: UnderlineInputBorder(
-                                    borderSide: BorderSide(
-                                      color: c.accent,
-                                      width: 1.5,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 20),
-                              FieldLabel('出差日期'),
-                              const SizedBox(height: 6),
-                              DateRangePill(
-                                start: _start,
-                                end: _end,
-                                onTap: _pickDateRange,
-                              ),
-                            ],
+                        Text(
+                          '明细记录（${_records.length}）',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: c.fg,
                           ),
                         ),
-                        const SizedBox(height: 16),
-                        SummaryCard(claim: current),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            Text(
-                              '明细记录（${_records.length}）',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: c.fg,
-                              ),
-                            ),
-                            const Spacer(),
-                            Text(
-                              '点击编辑 · 左滑删除',
-                              style: TextStyle(fontSize: 10, color: c.fgSoft),
-                            ),
-                          ],
+                        const Spacer(),
+                        Text(
+                          '点击编辑 · 左滑删除',
+                          style: TextStyle(fontSize: 10, color: c.fgSoft),
                         ),
-                        const SizedBox(height: 12),
-                        TagSummary(counts: counts),
-                        if (_records.isEmpty)
-                          EmptyHint(
-                            icon: Icons.receipt_long_outlined,
-                            text: '暂无明细，点击右下角按钮添加',
-                            card: true,
-                          )
-                        else
-                          Column(
-                            children: [
-                              for (final record in _records)
-                                DismissibleRecordRow(
-                                  key: ValueKey(record.id),
-                                  record: record,
-                                  dismissKey: ValueKey(record.id),
-                                  onEdit: () => _editRecord(record),
-                                  onDismissed: () => setState(
-                                    () => _records.removeWhere(
-                                      (e) => e.id == record.id,
-                                    ),
-                                  ),
-                                  onTripTypeChanged:
-                                      record.category == RecordCategory.car
-                                      ? (t) => setState(() {
-                                          final index = _records.indexWhere(
-                                            (e) => e.id == record.id,
-                                          );
-                                          if (index < 0) return;
-                                          final r = _records[index];
-                                          _records[index] = Record(
-                                            id: r.id,
-                                            category: r.category,
-                                            title: r.title,
-                                            subtitle: r.subtitle,
-                                            amount: r.amount,
-                                            carTripType: t,
-                                          );
-                                        })
-                                      : null,
-                                ),
-                            ],
-                          ),
                       ],
                     ),
-                  ),
+                    const SizedBox(height: 12),
+                    TagSummary(counts: counts),
+                    if (_records.isEmpty)
+                      EmptyHint(
+                        icon: Icons.receipt_long_outlined,
+                        text: '暂无明细，点击右下角按钮添加',
+                        card: true,
+                      )
+                    else
+                      Column(
+                        children: [
+                          for (final record in _records)
+                            DismissibleRecordRow(
+                              key: ValueKey(record.id),
+                              record: record,
+                              dismissKey: ValueKey(record.id),
+                              onEdit: () => _editRecord(record),
+                              onDismissed: () => setState(
+                                () => _records.removeWhere(
+                                  (e) => e.id == record.id,
+                                ),
+                              ),
+                              onTripTypeChanged:
+                                  record.category == RecordCategory.car
+                                  ? (t) => setState(() {
+                                      final index = _records.indexWhere(
+                                        (e) => e.id == record.id,
+                                      );
+                                      if (index < 0) return;
+                                      final r = _records[index];
+                                      _records[index] = Record(
+                                        id: r.id,
+                                        category: r.category,
+                                        title: r.title,
+                                        subtitle: r.subtitle,
+                                        amount: r.amount,
+                                        carTripType: t,
+                                      );
+                                    })
+                                  : null,
+                            ),
+                        ],
+                      ),
+                  ],
                 ),
-              ],
-            ),
-            FabMenu(
-              items: const [
-                FabMenuItem(icon: Icons.qr_code_scanner, label: '扫码添加'),
-                FabMenuItem(icon: Icons.image_outlined, label: '上传图片'),
-                FabMenuItem(icon: Icons.edit_outlined, label: '手动添加'),
-              ],
-              onAction: _fabAction,
+              ),
             ),
           ],
         ),
@@ -478,19 +509,318 @@ class _EditorPageState extends State<EditorPage> {
   }
 }
 
-/// 添加或编辑明细：编辑时预填现有字段并沿用原 ID。
-class _ManualAddDialog extends StatefulWidget {
-  final Record? initial;
+enum _AddAction { manual, image, scan }
 
-  const _ManualAddDialog({this.initial});
+typedef _AddDraft = ({
+  RecordCategory? category,
+  CarTripType trip,
+  String input,
+  bool excess,
+});
 
-  @override
-  State<_ManualAddDialog> createState() => _ManualAddDialogState();
+typedef _AddResult = ({_AddAction action, _AddDraft draft});
+
+double? _entryAmount(String input) {
+  final value = double.tryParse(input.trim().replaceAll(',', '.'));
+  return value != null && value.isFinite ? value : null;
 }
 
-class _ManualAddDialogState extends State<_ManualAddDialog> {
-  // null 表示选中「超标金额」选项（不属于明细分类）。
-  late RecordCategory? _category;
+class _QuickAddSheet extends StatefulWidget {
+  final _AddDraft draft;
+  final String? importError;
+
+  const _QuickAddSheet({required this.draft, this.importError});
+
+  @override
+  State<_QuickAddSheet> createState() => _QuickAddSheetState();
+}
+
+class _QuickAddSheetState extends State<_QuickAddSheet> {
+  late RecordCategory? _category = widget.draft.category;
+  late CarTripType _trip = widget.draft.trip;
+  late bool _excess = widget.draft.excess;
+  late final _amount = TextEditingController(text: widget.draft.input);
+  final _amountFocus = FocusNode();
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    _amountFocus.dispose();
+    super.dispose();
+  }
+
+  bool get _canAdd {
+    final value = _entryAmount(_amount.text);
+    return _excess
+        ? value != null || _amount.text.trim().isEmpty
+        : _category != null && value != null && value > 0;
+  }
+
+  void _finish(_AddAction action) {
+    Navigator.of(context).pop<_AddResult>((
+      action: action,
+      draft: (
+        category: _category,
+        trip: _trip,
+        input: _amount.text,
+        excess: _excess,
+      ),
+    ));
+  }
+
+  void _selectCategory(RecordCategory category) {
+    setState(() {
+      _category = category;
+      _excess = false;
+    });
+    if (category != RecordCategory.car) _amountFocus.requestFocus();
+  }
+
+  Widget _choice(
+    String label,
+    bool selected,
+    VoidCallback onPressed, {
+    RecordCategory? category,
+  }) {
+    final c = context.colors;
+    final brightness = Theme.of(context).brightness;
+    final tint = category?.badgeFg(brightness) ?? c.accent;
+    final borderColor = category?.base ?? (selected ? c.accent : c.border);
+    return Semantics(
+      selected: selected,
+      child: OutlinedButton(
+        onPressed: onPressed,
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          foregroundColor: selected ? tint : c.fg,
+          backgroundColor: selected
+              ? (category?.badgeBg(brightness) ?? c.accentBg)
+              : c.card,
+          side: BorderSide(color: borderColor, width: selected ? 1.5 : 1),
+          shape: category != null
+              ? const StadiumBorder()
+              : RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 6,
+          children: [
+            if (category != null) Icon(category.icon, color: tint, size: 16),
+            Flexible(
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                style: selected
+                    ? const TextStyle(fontWeight: FontWeight.w700)
+                    : null,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _importButton(_AddAction action, IconData icon, String label) {
+    final c = context.colors;
+    return OutlinedButton.icon(
+      onPressed: () => _finish(action),
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(0, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        foregroundColor: c.fgMuted,
+        side: BorderSide(color: c.border),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      icon: Icon(icon, size: 18),
+      label: Text(label, textAlign: TextAlign.center),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final headerStyle = TextButton.styleFrom(
+      foregroundColor: c.accent,
+      minimumSize: const Size(44, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+    );
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppTopBar(
+              title: '添加明细',
+              leading: TextButton(
+                style: headerStyle,
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('取消'),
+              ),
+              trailing: TextButton(
+                style: headerStyle.copyWith(
+                  minimumSize: const WidgetStatePropertyAll(Size(56, 44)),
+                ),
+                onPressed: _canAdd ? () => _finish(_AddAction.manual) : null,
+                child: const Text('添加'),
+              ),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (widget.importError case final error?)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(error, style: TextStyle(color: c.danger)),
+                      ),
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                      decoration: cardDecoration(c),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '费用类别',
+                                  style: TextStyle(
+                                    color: c.fgMuted,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              Semantics(
+                                selected: _excess,
+                                child: TextButton(
+                                  style: headerStyle.copyWith(
+                                    backgroundColor: _excess
+                                        ? WidgetStatePropertyAll(c.accentBg)
+                                        : null,
+                                  ),
+                                  onPressed: () {
+                                    setState(() => _excess = true);
+                                    _amountFocus.requestFocus();
+                                  },
+                                  child: const Text('超标金额'),
+                                ),
+                              ),
+                            ],
+                          ),
+                          for (final categories in [
+                            RecordCategory.values.take(3),
+                            RecordCategory.values.skip(3),
+                          ])
+                            Row(
+                              spacing: 8,
+                              children: [
+                                for (final category in categories)
+                                  Expanded(
+                                    child: _choice(
+                                      category.label,
+                                      !_excess && _category == category,
+                                      () => _selectCategory(category),
+                                      category: category,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          if (!_excess && _category == RecordCategory.car)
+                            Row(
+                              spacing: 8,
+                              children: [
+                                for (final trip in CarTripType.values)
+                                  Expanded(
+                                    child: _choice(
+                                      trip.label,
+                                      _trip == trip,
+                                      () {
+                                        setState(() => _trip = trip);
+                                        _amountFocus.requestFocus();
+                                      },
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _amount,
+                            focusNode: _amountFocus,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            textInputAction: TextInputAction.done,
+                            style: TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w700,
+                              color: c.fg,
+                            ),
+                            decoration: ocrInputDecoration(c, hint: '0.00')
+                                .copyWith(
+                                  labelText: _excess ? '超标金额' : '金额',
+                                  floatingLabelBehavior:
+                                      FloatingLabelBehavior.always,
+                                  filled: true,
+                                  fillColor: c.bgSecondary,
+                                  prefixText: '¥ ',
+                                ),
+                            onChanged: (_) => setState(() {}),
+                            onSubmitted: (_) {
+                              if (_canAdd) _finish(_AddAction.manual);
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      spacing: 8,
+                      children: [
+                        Expanded(
+                          child: _importButton(
+                            _AddAction.image,
+                            Icons.image_outlined,
+                            '图片识别',
+                          ),
+                        ),
+                        Expanded(
+                          child: _importButton(
+                            _AddAction.scan,
+                            Icons.qr_code_scanner,
+                            '扫二维码',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 预填已有明细，保存时沿用原 ID。
+class _EditRecordDialog extends StatefulWidget {
+  final Record initial;
+
+  const _EditRecordDialog({required this.initial});
+
+  @override
+  State<_EditRecordDialog> createState() => _EditRecordDialogState();
+}
+
+class _EditRecordDialogState extends State<_EditRecordDialog> {
+  late RecordCategory _category;
   late CarTripType _carTripType;
   late final TextEditingController _amountCtrl;
   late final TextEditingController _titleCtrl;
@@ -500,11 +830,11 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
   void initState() {
     super.initState();
     final initial = widget.initial;
-    _category = initial?.category ?? RecordCategory.train;
-    _carTripType = initial?.carTripType ?? CarTripType.city;
-    _amountCtrl = TextEditingController(text: initial?.amount.toString() ?? '');
-    _titleCtrl = TextEditingController(text: initial?.title ?? '');
-    _subtitleCtrl = TextEditingController(text: initial?.subtitle ?? '');
+    _category = initial.category;
+    _carTripType = initial.carTripType ?? CarTripType.city;
+    _amountCtrl = TextEditingController(text: initial.amount.toString());
+    _titleCtrl = TextEditingController(text: initial.title);
+    _subtitleCtrl = TextEditingController(text: initial.subtitle);
   }
 
   @override
@@ -517,40 +847,25 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
 
   void _confirm() {
     final amount = double.tryParse(_amountCtrl.text.trim()) ?? 0;
-    if (!amount.isFinite) return;
-    final category = _category;
-    if (category == null) {
-      // 超标金额：0 表示清除，负数按 0 处理。
-      Navigator.of(
-        context,
-      ).pop((record: null, excessAmount: amount < 0 ? 0 : amount));
-      return;
-    }
-    if (amount <= 0) return;
-    final record = Record(
-      id: widget.initial?.id ?? nextRecordId(),
-      category: category,
-      title: widget.initial == null
-          ? category.label
-          : (_titleCtrl.text.trim().isEmpty
-                ? category.label
-                : _titleCtrl.text.trim()),
-      subtitle: widget.initial == null ? '' : _subtitleCtrl.text.trim(),
-      amount: amount,
-      carTripType: category == RecordCategory.car ? _carTripType : null,
+    if (!amount.isFinite || amount <= 0) return;
+    final title = _titleCtrl.text.trim();
+    Navigator.of(context).pop(
+      Record(
+        id: widget.initial.id,
+        category: _category,
+        title: title.isEmpty ? _category.label : title,
+        subtitle: _subtitleCtrl.text.trim(),
+        amount: amount,
+        carTripType: _category == RecordCategory.car ? _carTripType : null,
+      ),
     );
-    if (widget.initial != null) {
-      Navigator.of(context).pop(record);
-      return;
-    }
-    Navigator.of(context).pop((record: record, excessAmount: null));
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return AppDialog(
-      title: widget.initial == null ? '手动添加' : '编辑明细',
+      title: '编辑明细',
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -573,8 +888,7 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
                 for (final cat in RecordCategory.values)
                   GestureDetector(
                     onTap: () => setState(() {
-                      if (widget.initial != null &&
-                          _titleCtrl.text == _category?.label) {
+                      if (_titleCtrl.text == _category.label) {
                         _titleCtrl.text = cat.label;
                       }
                       _category = cat;
@@ -612,63 +926,20 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
                       ),
                     ),
                   ),
-                // 超标金额：不属于明细分类，选中后填写超标金额。
-                if (widget.initial == null)
-                  GestureDetector(
-                    onTap: () => setState(() => _category = null),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _category == null
-                            ? const Color(0xFFEF4444)
-                            : c.bgSecondary,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: _category == null
-                              ? const Color(0xFFEF4444)
-                              : c.border,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.warning_amber_outlined,
-                            size: 16,
-                            color: _category == null ? Colors.white : c.fgMuted,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '超标金额',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: _category == null ? Colors.white : c.fg,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
               ],
             ),
-            if (widget.initial != null) ...[
-              const SizedBox(height: 14),
-              TextField(
-                controller: _titleCtrl,
-                decoration: ocrInputDecoration(c, hint: '标题'),
-                textInputAction: TextInputAction.next,
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _subtitleCtrl,
-                decoration: ocrInputDecoration(c, hint: '备注（可选）'),
-                textInputAction: TextInputAction.next,
-              ),
-            ],
+            const SizedBox(height: 14),
+            TextField(
+              controller: _titleCtrl,
+              decoration: ocrInputDecoration(c, hint: '标题'),
+              textInputAction: TextInputAction.next,
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _subtitleCtrl,
+              decoration: ocrInputDecoration(c, hint: '备注（可选）'),
+              textInputAction: TextInputAction.next,
+            ),
             // 用车可选市内/往返。
             if (_category == RecordCategory.car) ...[
               const SizedBox(height: 14),
@@ -710,10 +981,7 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
       ),
       actions: [
         appDialogButton(context),
-        FilledButton(
-          onPressed: _confirm,
-          child: Text(widget.initial == null ? '添加' : '保存'),
-        ),
+        FilledButton(onPressed: _confirm, child: const Text('保存')),
       ],
     );
   }

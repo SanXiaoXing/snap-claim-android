@@ -98,7 +98,7 @@ final c = context.colors;
 - 卡片、标签、表单字段、空状态、列表项 → `StatelessWidget`，只通过 `widget.xxx` 取 props。
 - 仅以下情况才用 `StatefulWidget`：
   1. 持有全局 / 页面状态（`SnapClaimApp` / `MainShell` / `EditorPage` / `DetailPage` / `MinePage`）
-  2. 自带动画（`CreateCta` / `FabMenu` / `SlidingPill` / `SlidingSegmentedTabs` 带 `AnimationController` 或拖拽态）
+  2. 自带动画（`CreateCta` / `SlidingPill` / `SlidingSegmentedTabs` 带 `AnimationController` 或拖拽态）
   3. 内部瞬时态（如 `PressScale` 的 `_pressed`、弹窗里的临时选中）
 
 ## 3.2 build 方法组织惯例
@@ -186,7 +186,7 @@ Future<void> _refresh() async {
 
 > 任何动画都必须尊重系统"减少动态"偏好。
 
-- 多处读取 `MediaQuery.maybeOf(context)?.disableAnimations`（`main_shell.dart`、`create_cta.dart`、`fab_menu.dart`）。
+- 多处读取 `MediaQuery.maybeOf(context)?.disableAnimations`（`main_shell.dart`、`create_cta.dart`）。
 - 关闭动画时直接跳变（弹簧跳过、呼吸光环停转），不得强制播放。
 - 点击反馈用 `PressScale`（按下缩小 0.94），保持一致手感。
 

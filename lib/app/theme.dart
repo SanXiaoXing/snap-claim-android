@@ -1,6 +1,8 @@
 // 全局主题配置。
 import 'package:flutter/material.dart';
 
+const floatingButtonDiameter = 58.0;
+
 /// 自定义色彩令牌，通过 ThemeExtension 挂载到 ThemeData，
 /// 对应原型设计中的 CSS 变量（浅色/深色两套）。
 @immutable
